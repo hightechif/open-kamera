@@ -6,7 +6,11 @@
  */
 package com.hightechif.openkamera.storage
 
+import com.hightechif.openkamera.cameracontroller.RawImage
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -107,6 +111,124 @@ class ImageSavePipelineTest {
 
         assertEquals(1, successfulTasks.get())
         assertEquals(0, pipeline.currentPendingCost)
+        assertFalse(pipeline.queueStateFlow.value.isProcessing)
+
+        pipeline.destroy()
+    }
+
+    @Test
+    fun destroyDrainsTasksStillQueued() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val savedCount = AtomicInteger(0)
+        val pipeline = ImageSavePipeline(
+            queueCapacity = 10,
+            maxConcurrentWorkers = 1,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher,
+            taskExecutor = {
+                delay(1000L)
+                savedCount.incrementAndGet()
+                true
+            }
+        )
+        repeat(5) { pipeline.submit(SaveTask.SaveRaw(rawImage = mockk(relaxed = true))) }
+
+        pipeline.destroy()
+        advanceUntilIdle()
+
+        assertEquals(5, savedCount.get())
+        assertEquals(0, pipeline.lostRealImageCount)
+        assertEquals(0, pipeline.currentPendingCount)
+    }
+
+    @Test
+    fun destroyTimeoutClosesAndCountsUnsavedImages() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val pipeline = ImageSavePipeline(
+            queueCapacity = 10,
+            maxConcurrentWorkers = 1,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher,
+            shutdownTimeoutMillis = 3000L,
+            taskExecutor = {
+                delay(2000L)
+                true
+            }
+        )
+        val rawImages = List(3) { mockk<RawImage>(relaxed = true) }
+        rawImages.forEach { pipeline.submit(SaveTask.SaveRaw(rawImage = it)) }
+
+        pipeline.destroy()
+        advanceUntilIdle()
+
+        // First saves at 2 s, second is cancelled mid-save at 3 s, third never starts.
+        assertEquals(1, pipeline.lostRealImageCount)
+        verify(exactly = 1) { rawImages[2].close() }
+        assertEquals(0, pipeline.currentPendingCount)
+        assertEquals(0, pipeline.currentRealImageCount)
+    }
+
+    @Test
+    fun rejectedRawTaskClosesItsImage() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val pipeline = ImageSavePipeline(
+            queueCapacity = 10,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher,
+            taskExecutor = { true }
+        )
+        pipeline.destroy()
+        val rawImage = mockk<RawImage>(relaxed = true)
+
+        assertFalse(pipeline.submit(SaveTask.SaveRaw(rawImage = rawImage)))
+
+        verify(exactly = 1) { rawImage.close() }
+    }
+
+    @Test
+    fun rawBurstClosesImagesNotHandedOffAfterFailure() {
+        val rawImages = List(4) { mockk<RawImage>(relaxed = true) }
+        val attempted = mutableListOf<Int>()
+
+        val success = ImageSaver.saveRawBurst(rawImages) { index, _ ->
+            attempted += index
+            index != 1
+        }
+
+        assertFalse(success)
+        assertEquals(listOf(0, 1), attempted)
+        verify(exactly = 0) { rawImages[0].close() }
+        verify(exactly = 0) { rawImages[1].close() }
+        verify(exactly = 1) { rawImages[2].close() }
+        verify(exactly = 1) { rawImages[3].close() }
+    }
+
+    @Test
+    fun workerSurvivesErrorAndKeepsDraining() = runTest {
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val savedCount = AtomicInteger(0)
+        var shouldThrow = true
+        val pipeline = ImageSavePipeline(
+            queueCapacity = 10,
+            maxConcurrentWorkers = 1,
+            defaultDispatcher = testDispatcher,
+            ioDispatcher = testDispatcher,
+            taskExecutor = {
+                if (shouldThrow) {
+                    shouldThrow = false
+                    throw OutOfMemoryError("Simulated OOM decoding a burst")
+                }
+                savedCount.incrementAndGet()
+                true
+            }
+        )
+
+        pipeline.submit(SaveTask.Dummy())
+        pipeline.submit(SaveTask.Dummy())
+        advanceUntilIdle()
+
+        assertEquals(1, savedCount.get())
+        assertEquals(0, pipeline.currentPendingCount)
         assertFalse(pipeline.queueStateFlow.value.isProcessing)
 
         pipeline.destroy()

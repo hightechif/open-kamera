@@ -3661,12 +3661,8 @@ class MyApplicationInterface internal constructor(
         val doInBackground = saveInBackground(false)
 
         // currently we don't ever do post-processing with RAW burst images, so just save them all
-        var success = true
-        var i = 0
-        while (i < rawImages.size && success) {
-            success =
-                imageSaver.saveImageRaw(doInBackground, true, i, rawImages[i], currentDate)
-            i++
+        val success = ImageSaver.saveRawBurst(rawImages) { i, rawImage ->
+            imageSaver.saveImageRaw(doInBackground, true, i, rawImage, currentDate)
         }
 
         if (MyDebug.LOG) Log.d(TAG, "onRawBurstPictureTaken complete")

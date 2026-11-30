@@ -21,6 +21,9 @@ sealed interface SaveTask {
     val cost: Int
     val isRealImage: Boolean
 
+    /** Frees resources held by a task that will never run. */
+    fun discard() {}
+
     /**
      * Standard JPEG / Processed capture task (Normal, HDR, Average, Panorama, Night).
      */
@@ -94,6 +97,10 @@ sealed interface SaveTask {
         override val cost: Int = ImageSaver.computeRequestCost(true, 1)
     ) : SaveTask {
         override val isRealImage: Boolean get() = true
+
+        override fun discard() {
+            rawImage?.close()
+        }
     }
 
     /**

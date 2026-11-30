@@ -24,8 +24,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
@@ -44,6 +42,7 @@ class ImageSavePipeline(
     private val maxConcurrentWorkers: Int = 2,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val shutdownTimeoutMillis: Long = 10_000L,
     private val onQueueChanged: (() -> Unit)? = null,
     private val taskExecutor: (suspend (SaveTask) -> Boolean)? = null
 ) {
@@ -63,6 +62,7 @@ class ImageSavePipeline(
     private val pendingCost = AtomicInteger(0)
     private val realImageCount = AtomicInteger(0)
     private val activeWorkerCount = AtomicInteger(0)
+    private val lostRealImages = AtomicInteger(0)
 
     private val _queueStateFlow = MutableStateFlow(
         ImageSaveQueueState(
@@ -76,7 +76,6 @@ class ImageSavePipeline(
     val queueStateFlow: StateFlow<ImageSaveQueueState> = _queueStateFlow.asStateFlow()
 
     private val workerJobs = mutableListOf<Job>()
-    private val concurrencySemaphore = Semaphore(maxConcurrentWorkers.coerceAtLeast(1))
 
     @Volatile
     var isDestroyed: Boolean = false
@@ -104,20 +103,22 @@ class ImageSavePipeline(
     }
 
     private suspend fun processTask(workerIndex: Int, task: SaveTask) {
-        concurrencySemaphore.withPermit {
-            activeWorkerCount.incrementAndGet()
-            updateState()
-            try {
-                if (MyDebug.LOG) Log.d(TAG, "Worker $workerIndex executing task: $task")
-                withContext(ioDispatcher) {
-                    taskExecutor?.invoke(task)
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error processing task $task on worker $workerIndex", e)
-            } finally {
-                activeWorkerCount.decrementAndGet()
-                decrementTaskCounts(task)
+        activeWorkerCount.incrementAndGet()
+        updateState()
+        try {
+            if (MyDebug.LOG) Log.d(TAG, "Worker $workerIndex executing task: $task")
+            withContext(ioDispatcher) {
+                taskExecutor?.invoke(task)
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            // Errors too (e.g. OutOfMemoryError on a large burst): a dead worker would stop the
+            // queue draining and block new photos until the app restarts.
+            Log.e(TAG, "Error processing task $task on worker $workerIndex", t)
+        } finally {
+            activeWorkerCount.decrementAndGet()
+            decrementTaskCounts(task)
         }
     }
 
@@ -151,10 +152,12 @@ class ImageSavePipeline(
 
     /**
      * Submits a save task to the pipeline. Returns false only if the pipeline is destroyed.
+     * The pipeline owns [task] either way: a rejected task is discarded.
      */
     fun submit(task: SaveTask): Boolean {
         if (isDestroyed) {
             Log.w(TAG, "Cannot submit task: pipeline is destroyed")
+            task.discard()
             return false
         }
         pendingCost.addAndGet(task.queueCost)
@@ -167,6 +170,7 @@ class ImageSavePipeline(
         if (!result.isSuccess) {
             Log.e(TAG, "Failed to send task to channel: $task, isClosed=${result.isClosed}")
             decrementTaskCounts(task)
+            task.discard()
             return false
         }
         onQueueChanged?.invoke()
@@ -185,6 +189,9 @@ class ImageSavePipeline(
     val currentPendingCost: Int get() = pendingCost.get()
     val currentRealImageCount: Int get() = realImageCount.get()
 
+    /** Real images that were still queued when shutdown timed out, and so were never saved. */
+    val lostRealImageCount: Int get() = lostRealImages.get()
+
     /**
      * Suspends until all currently queued tasks are processed or timeout is reached.
      */
@@ -198,7 +205,9 @@ class ImageSavePipeline(
     }
 
     /**
-     * Closes the pipeline and cancels background coroutines gracefully.
+     * Stops accepting tasks and lets the workers drain the queue. If draining takes longer than
+     * [shutdownTimeoutMillis], the workers are cancelled and tasks that never started are
+     * discarded and counted in [lostRealImageCount].
      */
     fun destroy() {
         if (isDestroyed) return
@@ -206,10 +215,29 @@ class ImageSavePipeline(
         if (MyDebug.LOG) Log.d(TAG, "Destroying ImageSavePipeline")
         channel.close()
         pipelineScope.launch {
-            withTimeoutOrNull(3000L.milliseconds) {
+            val drained = withTimeoutOrNull(shutdownTimeoutMillis.milliseconds) {
                 workerJobs.joinAll()
+            } != null
+            if (!drained) {
+                workerJobs.forEach { it.cancel() }
+                workerJobs.joinAll()
+                discardUnstartedTasks()
             }
             pipelineScope.cancel()
+        }
+    }
+
+    private fun discardUnstartedTasks() {
+        var lost = 0
+        while (true) {
+            val task = channel.tryReceive().getOrNull() ?: break
+            if (task.isRealImage) lost++
+            task.discard()
+            decrementTaskCounts(task)
+        }
+        if (lost > 0) {
+            lostRealImages.addAndGet(lost)
+            Log.e(TAG, "Shutdown timed out after ${shutdownTimeoutMillis}ms: $lost queued image(s) were not saved")
         }
     }
 }

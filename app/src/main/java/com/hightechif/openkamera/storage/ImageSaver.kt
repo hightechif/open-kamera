@@ -777,11 +777,12 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
         return success
     }
 
-    /** Returns false if the request could not be queued, meaning its image will not be saved. */
+    /** Returns false if the request was not queued; its RawImage, if any, is closed. */
     private fun addRequest(request: Request, cost: Int): Boolean {
         if (MyDebug.LOG) Log.d(TAG, "addRequest, cost: $cost")
         if (mainActivity.isDestroyed) {
             Log.e(TAG, "application is destroyed, image lost!")
+            request.rawImage?.close()
             return false
         }
         val task = when (request.type) {
@@ -2154,6 +2155,20 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
 
         private const val QUEUE_COST_JPEG_C = 1
         private const val QUEUE_COST_DNG_C = 6
+
+        /**
+         * Saves [rawImages] in order with [saveOne], stopping at the first failure. [saveOne] owns
+         * the image it is given; images after a failure are never handed over, so they are closed here.
+         */
+        fun saveRawBurst(rawImages: List<RawImage>, saveOne: (Int, RawImage) -> Boolean): Boolean {
+            for ((index, rawImage) in rawImages.withIndex()) {
+                if (!saveOne(index, rawImage)) {
+                    rawImages.drop(index + 1).forEach { it.close() }
+                    return false
+                }
+            }
+            return true
+        }
 
         @JvmField
         @Volatile
