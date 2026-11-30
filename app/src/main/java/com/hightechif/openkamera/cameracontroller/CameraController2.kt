@@ -5275,17 +5275,16 @@ class CameraController2(
     }
 
     @Throws(CameraControllerException::class)
-    override fun reconnect() {
+    override fun reconnect(restartPreview: Boolean) {
         if (MyDebug.LOG) Log.d(TAG, "reconnect")
         // if we change where we play the STOP_VIDEO_RECORDING sound, make sure it can't be heard in resultant video
         playSound(MediaActionSound.STOP_VIDEO_RECORDING)
-        createPreviewRequest()
-        createCaptureSession(null, false)
-        /*if( MyDebug.LOG )
-            Log.d(TAG, "add preview surface to previewBuilder");
-        Surface surface = getPreviewSurface();
-        previewBuilder.addTarget(surface);*/
-        //setRepeatingRequest();
+        if (restartPreview) {
+            // only create the preview request when the capture session is also recreated, otherwise the running
+            // capture session is left with a previewBuilder that has no target surfaces
+            createPreviewRequest()
+            createCaptureSession(null, false)
+        }
     }
 
     override val parametersString: String?

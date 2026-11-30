@@ -1389,7 +1389,7 @@ class CameraController1 private constructor(cameraId: Int) : CameraController(ca
     }
 
     @Throws(CameraControllerException::class)
-    override fun reconnect() {
+    override fun reconnect(restartPreview: Boolean) {
         if (MyDebug.LOG) Log.d(TAG, "reconnect")
         try {
             camera?.reconnect()

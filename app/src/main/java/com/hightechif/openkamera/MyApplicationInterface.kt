@@ -1271,6 +1271,13 @@ class MyApplicationInterface internal constructor(
                 return false
             }
         }
+        if (getPausePreviewPref() && nImagesToSave > 0) {
+            // With pause preview, only one photo is saved at a time. Otherwise, if the user unpauses while a photo is
+            // still saving and takes another, we can't tell which saved images the share/trash buttons should act on
+            // (RAW or expo modes save a set of images, not just the last one).
+            if (MyDebug.LOG) Log.d(TAG, "canTakeNewPhoto: no, as too many for pause preview")
+            return false
+        }
         // otherwise, still have a max limit of 5 photos
         if (nImagesToSave >= 5 * photoCost) {
             if (mainActivity.supportsNoiseReduction() && nImagesToSave <= 8) {
@@ -2700,8 +2707,8 @@ class MyApplicationInterface internal constructor(
         val shareButton: View = mainActivity.findViewById(R.id.share)
         val trashButton: View = mainActivity.findViewById(R.id.trash)
         if (paused) {
-            shareButton.visibility = View.VISIBLE
-            trashButton.visibility = View.VISIBLE
+            // Images save on a background thread, so the share/trash buttons are shown from
+            // MainActivityLegacyGlue.imageQueueChanged() once saving finishes.
             mainActivity.enablePausePreviewOnBackPressedCallback(true) // so that pressing back button instead unpauses the preview
         } else {
             shareButton.visibility = View.GONE
@@ -3144,7 +3151,6 @@ class MyApplicationInterface internal constructor(
 			doInBackground = false;
 		else*/
         if (imageCaptureIntent) doInBackground = false
-        else if (getPausePreviewPref()) doInBackground = false
         return doInBackground
     }
 

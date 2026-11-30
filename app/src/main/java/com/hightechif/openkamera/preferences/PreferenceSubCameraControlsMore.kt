@@ -17,6 +17,7 @@ import android.util.Log
 import android.widget.Toast
 import com.hightechif.openkamera.MainActivity
 import com.hightechif.openkamera.R
+import com.hightechif.openkamera.remotecontrol.DeviceScanner
 import com.hightechif.openkamera.utils.MyDebug
 import androidx.core.content.edit
 import com.hightechif.openkamera.useScopedStorage
@@ -35,6 +36,13 @@ class PreferenceSubCameraControlsMore : PreferenceSubScreen() {
         if (MyDebug.LOG) Log.d(TAG, "can_disable_shutter_sound: $canDisableShutterSound")
         if (!canDisableShutterSound) {
             val pref = findPreference("preference_shutter_sound")
+            val pg = findPreference("preferences_root") as PreferenceGroup
+            pg.removePreference(pref)
+        }
+
+        if (!DeviceScanner.useAndroid12BluetoothPermissions()) {
+            // Bluetooth remote control requires Android 12+
+            val pref = findPreference("preference_screen_remote_control")
             val pg = findPreference("preferences_root") as PreferenceGroup
             pg.removePreference(pref)
         }

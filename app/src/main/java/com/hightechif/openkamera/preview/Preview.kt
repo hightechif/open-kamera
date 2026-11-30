@@ -1222,7 +1222,9 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
         if (MyDebug.LOG) Log.d(TAG, "reconnectCamera()")
         if (cameraController != null) { // just to be safe
             try {
-                cameraController!!.reconnect()
+                // When the app is pausing, Camera2 must not restart the preview: Google Play has reported
+                // SecurityException ("Attempt to use camera from a different process than original client").
+                cameraController!!.reconnect(!appIsPaused)
                 this.isPreviewPaused = false
             } catch (e: CameraControllerException) {
                 if (MyDebug.LOG) Log.e(

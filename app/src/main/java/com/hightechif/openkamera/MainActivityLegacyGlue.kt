@@ -1268,7 +1268,7 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
      * This performs some additional checks before taking a photo.
      */
     fun audioTrigger() {
-        if (MyDebug.LOG) Log.d(TAG, "ignore audio trigger due to popup open")
+        if (MyDebug.LOG) Log.d(TAG, "audioTrigger")
         if (popupIsOpen()) {
             if (MyDebug.LOG) Log.d(TAG, "ignore audio trigger due to popup open")
         } else if (isCameraInBackground) {
@@ -3004,18 +3004,8 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
         /*String savedFocusValue = preview.updateFocusForVideo() // n.b., may be null if focus mode not changed
 		if( MyDebug.LOG )
 			Log.d(TAG, "savedFocusValue: " + savedFocusValue)*/
-        if (MyDebug.LOG) Log.d(TAG, "update folder history")
-        saveLocationHistory.updateFolderHistory(
-            storageUtils.saveLocation,
-            true
-        ) // this also updates the last icon for ghost image, if that pref has changed
-        // no need to update saveLocationHistorySaf, as we always do this in onActivityResult()
-        if (MyDebug.LOG) {
-            Log.d(
-                TAG,
-                "updateForSettings: time after update folder history: " + (System.currentTimeMillis() - debugTime)
-            )
-        }
+        // no need to call saveLocationHistory[Saf].updateFolderHistory(): changing the save folder already does
+        // this, via updateSaveFolder() for non-SAF or updateFolderHistorySAF() for SAF
 
         imageQueueChanged() // needed at least for changing photo mode, but might as well call it always
 
@@ -3291,7 +3281,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                     "PopupOnBackPressedCallback was enabled but popup menu not open?!"
                 )
                 this.isEnabled = false
-                this@MainActivityLegacyGlue.onBackPressed()
             }
         }
     }
@@ -3322,7 +3311,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                     "PausePreviewOnBackPressedCallback was enabled but preview not paused?!"
                 )
                 this.isEnabled = false
-                this@MainActivityLegacyGlue.onBackPressed()
             }
         }
     }
@@ -3351,7 +3339,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                     "ScreenLockOnBackPressedCallback was enabled but screen isn't locked?!"
                 )
                 this.isEnabled = false
-                this@MainActivityLegacyGlue.onBackPressed()
             }
         }
     }
@@ -4376,9 +4363,13 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
             } //}.executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR)
         }
 
+        // shutdown() stops new submissions without waiting for the running task, unlike close()
         val executor = Executors.newSingleThreadExecutor()
-        //executor.execute(runnable)
-        updateGalleryFuture = executor.submit(runnable)
+        try {
+            updateGalleryFuture = executor.submit(runnable)
+        } finally {
+            executor.shutdown()
+        }
 
         if (MyDebug.LOG) Log.d(
             TAG,
@@ -4425,6 +4416,13 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
         applicationInterface.drawPreview
             .setImageQueueFull(!applicationInterface.canTakeNewPhoto())
 
+        if (preview.isPreviewPaused && applicationInterface.imageSaver.nRealImagesToSave == 0) {
+            // with pause preview, the share/trash buttons are only shown once the images are saved
+            if (MyDebug.LOG) Log.d(TAG, "show share/trash buttons")
+            findViewById<View>(R.id.share).visibility = View.VISIBLE
+            findViewById<View>(R.id.trash).visibility = View.VISIBLE
+        }
+
         /*if( applicationInterface.imageSaver.getNImagesToSave() == 0) {
             cancelImageSavingNotification()
         }
@@ -4470,6 +4468,14 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
     fun clickedGallery(view: View?) {
         if (MyDebug.LOG) Log.d(TAG, "clickedGallery")
         cameraViewModel.onEvent(CameraUiEvent.OnGalleryThumbnailClicked)
+    }
+
+    private fun tryStartGalleryIntent(action: String, uri: Uri): Boolean = try {
+        startActivity(Intent(action, uri))
+        true
+    } catch (e: ActivityNotFoundException) {
+        Log.e(TAG, "failed to start $action intent", e)
+        false
     }
 
     fun openGallery(targetUri: Uri? = null) {
@@ -4529,21 +4535,33 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
         if (!isTest) {
             // don't do if testing, as unclear how to exit activity to finish test (for testGallery())
             if (MyDebug.LOG) Log.d(TAG, "launch uri:$uri")
-            val reviewAction = "com.android.camera.action.REVIEW"
             var done = false
             if (!isRaw) {
-                // reviewAction means we can view video files without autoplaying.
-                // However, Google Photos at least has problems with going to a RAW photo (in RAW only mode),
-                // unless we first pause and resume Open Kamera.
-                // Update: on Galaxy S10e with Android 11 at least, no longer seem to have problems, but leave
-                // the check for isRaw just in case for older devices.
-                if (MyDebug.LOG) Log.d(TAG, "try reviewAction")
-                try {
-                    val intent = Intent(reviewAction, uri)
-                    this.startActivity(intent)
-                    done = true
-                } catch (e: ActivityNotFoundException) {
-                    e.printStackTrace()
+                val galleryPref = sharedPreferences.getString(
+                    PreferenceKeys.GALLERY_PREFERENCE_KEY, GALLERY_INCLUDE_LEGACY
+                )
+                // com.android.camera.action.REVIEW is an unofficial intent that effectively became a
+                // standard for gallery apps. The advantage over Intent.ACTION_VIEW is that
+                // (a) video files are viewed without autoplaying, (b) it's restricted to gallery apps
+                // (Intent.ACTION_VIEW tends to also include image editors and general video players).
+                // MediaStore.ACTION_REVIEW is a newer intent with the same two benefits, but some older
+                // gallery apps support only com.android.camera.action.REVIEW, so that is tried first.
+                // preference_gallery changes this:
+                // - include_legacy: com.android.camera.action.REVIEW, MediaStore.ACTION_REVIEW, Intent.ACTION_VIEW
+                // - exclude_legacy: MediaStore.ACTION_REVIEW, Intent.ACTION_VIEW
+                // - all_editors: Intent.ACTION_VIEW
+                // Google Photos at least has problems with going to a RAW photo (in RAW only mode),
+                // unless we first pause and resume Open Kamera. On Galaxy S10e with Android 11 this no
+                // longer happens, but the isRaw check stays for older devices.
+                if (galleryPref == GALLERY_INCLUDE_LEGACY) {
+                    if (MyDebug.LOG) Log.d(TAG, "try com.android.camera.action.REVIEW")
+                    done = tryStartGalleryIntent(LEGACY_REVIEW_ACTION, uri)
+                }
+                if (!done && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    (galleryPref == GALLERY_INCLUDE_LEGACY || galleryPref == GALLERY_EXCLUDE_LEGACY)
+                ) {
+                    if (MyDebug.LOG) Log.d(TAG, "try MediaStore.ACTION_REVIEW")
+                    done = tryStartGalleryIntent(MediaStore.ACTION_REVIEW, uri)
                 }
             }
             if (!done) {
@@ -4715,8 +4733,8 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                         val editor = sharedPreferences.edit()
                         editor.putBoolean(PreferenceKeys.USING_SAF_PREFERENCE_KEY, false)
                         editor.apply()
-                        preview.showToast(null, R.string.saf_cancelled)
                     }
+                    preview.showToast(null, R.string.saf_cancelled)
                 }
 
                 if (!safDialogFromPreferences) {
@@ -5143,6 +5161,11 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
         if (MyDebug.LOG) Log.d(TAG, "takePicturePressed")
 
         closePopup()
+
+        // Pause preview allows one photo at a time (see MyApplicationInterface.canTakeNewPhoto()), but the user can
+        // unpause while a photo is still saving and then take another. Clear the previous photo so the next paused
+        // preview's share/trash buttons only cover the new one.
+        applicationInterface.clearLastImages()
 
         this.lastContinuousFastBurst = continuousFastBurst
         preview.takePicturePressed(photoSnapshot, continuousFastBurst)
@@ -6496,6 +6519,10 @@ $captureRateString${resources.getString(R.string.fps)}${
 
     companion object {
         internal const val TAG = "MainActivity"
+
+        private const val LEGACY_REVIEW_ACTION = "com.android.camera.action.REVIEW"
+        private const val GALLERY_INCLUDE_LEGACY = "preference_gallery_include_legacy"
+        private const val GALLERY_EXCLUDE_LEGACY = "preference_gallery_exclude_legacy"
 
         internal var activityCount = 0
 

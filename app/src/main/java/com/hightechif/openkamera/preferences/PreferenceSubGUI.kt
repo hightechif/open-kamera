@@ -64,6 +64,14 @@ class PreferenceSubGUI : PreferenceSubScreen() {
             pg.removePreference(pref)
         }
 
+        val supportsPreshots = bundle.getBoolean("supports_preshots")
+        if (MyDebug.LOG) Log.d(TAG, "supports_preshots: $supportsPreshots")
+        if (!supportsPreshots) {
+            val pref = findPreference(PreferenceKeys.SHOW_PREVIEW_SHOTS_PREFERENCE_KEY)
+            val pg = findPreference("preferences_root") as PreferenceGroup
+            pg.removePreference(pref)
+        }
+
         if (!supportsFlash) {
             val pref = findPreference("preference_show_cycle_flash")
             val pg = findPreference("preferences_root") as PreferenceGroup

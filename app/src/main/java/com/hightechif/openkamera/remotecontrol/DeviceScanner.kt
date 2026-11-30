@@ -52,6 +52,13 @@ open class DeviceScanner : AppCompatActivity() {
         setContentView(R.layout.activity_device_select)
         bluetoothHandler = Handler()
 
+        if (!useAndroid12BluetoothPermissions()) {
+            // Bluetooth remote control requires Android 12+, so location permission is never needed for it
+            Log.e(TAG, "bluetooth remote control requires Android 12+")
+            Toast.makeText(this, R.string.ble_not_supported, Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
             Toast.makeText(this, R.string.ble_not_supported, Toast.LENGTH_SHORT).show()
             finish()
@@ -147,15 +154,8 @@ open class DeviceScanner : AppCompatActivity() {
                 hasPermission = true
             }
         } else {
-            val permissionNeeded =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Manifest.permission.ACCESS_FINE_LOCATION else Manifest.permission.ACCESS_COARSE_LOCATION
-
-            val permissionCoarse = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) ContextCompat
-                .checkSelfPermission(this, permissionNeeded) else PackageManager.PERMISSION_GRANTED
-
-            if (permissionCoarse == PackageManager.PERMISSION_GRANTED) {
-                hasPermission = true
-            }
+            // not reached: onCreate() finishes before Android 12
+            Log.e(TAG, "bluetooth remote control requires Android 12+")
         }
 
         if (hasPermission) {
@@ -216,31 +216,8 @@ open class DeviceScanner : AppCompatActivity() {
                 )
             }
         } else {
-            if (ActivityCompat.shouldShowRequestPermissionRationale(
-                    this,
-                    Manifest.permission.ACCESS_FINE_LOCATION
-                ) ||
-                ActivityCompat.shouldShowRequestPermissionRationale(
-                    this,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            ) {
-                // Show an explanation to the user *asynchronously* -- don't block
-                // this thread waiting for the user's response! After the user
-                // sees the explanation, try again to request the permission.
-                showRequestLocationPermissionRationale()
-            } else {
-                // Can go ahead and request the permission
-                if (MyDebug.LOG) Log.d(TAG, "requesting location permissions...")
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    ),
-                    REQUEST_LOCATION_PERMISSIONS
-                )
-            }
+            // not reached: onCreate() finishes before Android 12
+            Log.e(TAG, "bluetooth remote control requires Android 12+")
         }
     }
 
@@ -271,34 +248,6 @@ open class DeviceScanner : AppCompatActivity() {
             }.show()
     }
 
-    private fun showRequestLocationPermissionRationale() {
-        if (MyDebug.LOG) Log.d(TAG, "showRequestLocationPermissionRationale")
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            if (MyDebug.LOG) Log.e(TAG, "shouldn't be requesting permissions for pre-Android M!")
-            return
-        }
-
-        val permissions = arrayOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-        val messageId: Int = R.string.permission_rationale_location
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.permission_rationale_title)
-            .setMessage(messageId)
-            .setIcon(android.R.drawable.ic_dialog_alert)
-            .setPositiveButton(android.R.string.ok, null)
-            .setOnDismissListener {
-                if (MyDebug.LOG) Log.d(TAG, "requesting permission...")
-                ActivityCompat.requestPermissions(
-                    this@DeviceScanner,
-                    permissions,
-                    REQUEST_LOCATION_PERMISSIONS
-                )
-            }.show()
-    }
-
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<String>,
         grantResults: IntArray
@@ -311,16 +260,6 @@ open class DeviceScanner : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
 
         when (requestCode) {
-            REQUEST_LOCATION_PERMISSIONS -> {
-                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                    if (MyDebug.LOG) Log.d(TAG, "location permission granted")
-                    checkBluetoothEnabled()
-                    scanLeDevice(true)
-                } else {
-                    if (MyDebug.LOG) Log.d(TAG, "location permission denied")
-                }
-            }
-
             REQUEST_BLUETOOTHSCANCONNECT_PERMISSIONS -> {
                 if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                     if (MyDebug.LOG) Log.d(TAG, "bluetooth scan/connect permission granted")
@@ -521,8 +460,7 @@ open class DeviceScanner : AppCompatActivity() {
     companion object {
         private const val TAG = "OC-BLEScanner"
         private const val REQUEST_ENABLE_BT = 1
-        private const val REQUEST_LOCATION_PERMISSIONS = 2
-        private const val REQUEST_BLUETOOTHSCANCONNECT_PERMISSIONS = 3
+        private const val REQUEST_BLUETOOTHSCANCONNECT_PERMISSIONS = 2
 
         /** Returns whether we can use the new Android 12 permissions for bluetooth (BLUETOOTH_SCAN,
          * BLUETOOTH_CONNECT) - if so, we should use these and NOT location permissions.

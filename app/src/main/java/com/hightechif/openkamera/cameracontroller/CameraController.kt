@@ -688,8 +688,12 @@ abstract class CameraController internal constructor(val cameraId: Int) {
     abstract fun focusIsContinuous(): Boolean
     abstract fun focusIsVideo(): Boolean
 
+    /** Reconnect to the camera after recording video is completed.
+     * @param restartPreview If false, there is no need to restart the camera preview. Only relevant
+     * for CameraController2 (CameraController1 always starts the preview).
+     */
     @Throws(CameraControllerException::class)
-    abstract fun reconnect()
+    abstract fun reconnect(restartPreview: Boolean)
 
     @Throws(CameraControllerException::class)
     abstract fun setPreviewDisplay(holder: SurfaceHolder?)

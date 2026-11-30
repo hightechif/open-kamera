@@ -906,7 +906,7 @@ class DrawPreview(mainActivity: MainActivity, applicationInterface: MyApplicatio
         canvas.save()
         canvas.rotate(uiRotation.toFloat(), canvas.width / 2.0f, canvas.height / 2.0f)
 
-        if (cameraController != null && !preview.isPreviewPaused) {
+        if (cameraController != null) {
             /*canvas.drawText("PREVIEW", canvas.getWidth() / 2,
 					canvas.getHeight() / 2, p);*/
 
@@ -1007,9 +1007,10 @@ class DrawPreview(mainActivity: MainActivity, applicationInterface: MyApplicatio
                 }*/
             }
 
+            val isPreviewPaused = preview.isPreviewPaused
             val drawAngle = hasLevelAngle && showAnglePref
             val drawGeoDirection = hasGeoDirection && showGeoDirectionPref
-            if (drawAngle) {
+            if (drawAngle && !isPreviewPaused) {
                 var color = Color.WHITE
                 p.textSize = 14 * scaleFont + 0.5f // convert dps to pixels
                 val pixelsOffsetX: Int
@@ -1076,7 +1077,7 @@ class DrawPreview(mainActivity: MainActivity, applicationInterface: MyApplicatio
                 )
                 p.isUnderlineText = false
             }
-            if (drawGeoDirection) {
+            if (drawGeoDirection && !isPreviewPaused) {
                 val color = Color.WHITE
                 p.textSize = 14 * scaleFont + 0.5f // convert dps to pixels
                 val pixelsOffsetX: Int
@@ -1107,7 +1108,7 @@ class DrawPreview(mainActivity: MainActivity, applicationInterface: MyApplicatio
                     Shadow.SHADOW_OUTLINE
                 )
             }
-            if (preview.isOnTimer) {
+            if (preview.isOnTimer && !isPreviewPaused) {
                 val remainingTime: Long = (preview.timerEndTime - timeMs + 999) / 1000
                 if (MyDebug.LOG) Log.d(
                     TAG,
@@ -1132,7 +1133,7 @@ class DrawPreview(mainActivity: MainActivity, applicationInterface: MyApplicatio
                         canvas.height / 2
                     ) // Red 500
                 }
-            } else if (preview.isVideoRecording) {
+            } else if (preview.isVideoRecording && !isPreviewPaused) {
                 val videoTime: Long = preview.getVideoTime(false)
                 val timeS = getTimeStringFromSeconds(videoTime / 1000)
                 /*if( MyDebug.LOG )
@@ -1176,7 +1177,7 @@ class DrawPreview(mainActivity: MainActivity, applicationInterface: MyApplicatio
                     )
                     pixelsOffsetY += textY
                 }
-            } else if (takingPicture && captureStarted) {
+            } else if (takingPicture && captureStarted && !isPreviewPaused) {
                 if (cameraController.isCapturingBurst) {
                     val nBurstTaken: Int = cameraController.nBurstTaken + 1
                     val nBurstTotal: Int = cameraController.burstTotal
@@ -1222,6 +1223,7 @@ class DrawPreview(mainActivity: MainActivity, applicationInterface: MyApplicatio
                     }
                 }
             } else if (imageQueueFull) {
+                // still shown while the preview is paused, so it's clear why no more photos can be taken yet
                 if (((timeMs / 500).toInt()) % 2 == 0) {
                     p.textSize = 14 * scaleFont + 0.5f // convert dps to pixels
                     p.textAlign = Paint.Align.CENTER
@@ -1244,7 +1246,8 @@ class DrawPreview(mainActivity: MainActivity, applicationInterface: MyApplicatio
                 }
             }
 
-            if (preview.supportsZoom() && showZoomPref) {
+            // hidden until the preview has started, as the controller's default zoom is only set then
+            if (preview.supportsZoom() && showZoomPref && preview.isPreviewStarted && !isPreviewPaused) {
                 val zoomRatio: Float = preview.zoomRatio
                 // only show when actually zoomed in - or out!
                 // but only show if zoomed in by at least 1.1x, to avoid showing when only very slightly
