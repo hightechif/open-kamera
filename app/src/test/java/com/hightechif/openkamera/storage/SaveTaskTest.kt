@@ -32,7 +32,7 @@ class SaveTaskTest {
     fun testRawSaveTaskCostCalculation() {
         val rawTask = SaveTask.SaveRaw(rawImage = null)
         assertTrue(rawTask.isRealImage)
-        assertEquals(70, rawTask.cost)
+        assertEquals(ImageSaver.computeRequestCost(true, 1), rawTask.cost)
     }
 
     @Test

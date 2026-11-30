@@ -77,9 +77,8 @@ sealed interface SaveTask {
         override val isRealImage: Boolean get() = true
 
         companion object {
-            fun computeCost(isRaw: Boolean, imageCount: Int): Int {
-                return if (isRaw) imageCount * 70 else imageCount
-            }
+            fun computeCost(isRaw: Boolean, imageCount: Int): Int =
+                ImageSaver.computeRequestCost(isRaw, imageCount)
         }
     }
 
@@ -92,7 +91,7 @@ sealed interface SaveTask {
         val suffixOffset: Int = 0,
         val rawImage: RawImage?,
         val currentDate: Date? = Date(),
-        override val cost: Int = 70
+        override val cost: Int = ImageSaver.computeRequestCost(true, 1)
     ) : SaveTask {
         override val isRealImage: Boolean get() = true
     }

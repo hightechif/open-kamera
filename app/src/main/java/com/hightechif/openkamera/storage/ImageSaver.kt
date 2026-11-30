@@ -70,7 +70,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
     val pipeline: ImageSavePipeline
 
     val nImagesToSave: Int
-        get() = pipeline.currentPendingCount
+        get() = pipeline.currentPendingCost
 
     val nRealImagesToSave: Int
         get() = pipeline.currentRealImageCount
@@ -163,7 +163,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
 
         val activityManager =
             mainActivity.getSystemService(Activity.ACTIVITY_SERVICE) as ActivityManager
-        val initialQueueSize = ImageSavePipeline.computeQueueSize(activityManager.largeMemoryClass)
+        val initialQueueSize = computeQueueSize(activityManager.largeMemoryClass)
 
         this.hdrProcessor = HDRProcessor(mainActivity, mainActivity.isTest)
         this.panoramaProcessor = PanoramaProcessor(mainActivity, hdrProcessor)
@@ -644,7 +644,9 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
         if (doInBackground) {
             if (MyDebug.LOG) Log.d(TAG, "add background request")
             val cost = computeRequestCost(false, imageBatchRequest!!.jpegImages.size)
-            addRequest(imageBatchRequest!!, cost)
+            if (!addRequest(imageBatchRequest!!, cost)) {
+                Log.e(TAG, "image batch was not queued, images lost!")
+            }
         } else {
             waitUntilDone()
             saveImageNow(imageBatchRequest!!)
@@ -761,8 +763,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
         if (doInBackground) {
             if (MyDebug.LOG) Log.d(TAG, "add background request")
             val cost = computeRequestCost(isRaw, if (isRaw) 1 else request.jpegImages.size)
-            addRequest(request, cost)
-            success = true
+            success = addRequest(request, cost)
         } else {
             waitUntilDone()
             success = if (isRaw) {
@@ -776,11 +777,12 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
         return success
     }
 
-    private fun addRequest(request: Request, cost: Int) {
+    /** Returns false if the request could not be queued, meaning its image will not be saved. */
+    private fun addRequest(request: Request, cost: Int): Boolean {
         if (MyDebug.LOG) Log.d(TAG, "addRequest, cost: $cost")
         if (mainActivity.isDestroyed) {
             Log.e(TAG, "application is destroyed, image lost!")
-            return
+            return false
         }
         val task = when (request.type) {
             Request.Type.RAW -> SaveTask.SaveRaw(
@@ -847,7 +849,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
         if (pipeline.queueWouldBlock(cost)) {
             testQueueBlocked = true
         }
-        pipeline.submit(task)
+        return pipeline.submit(task)
     }
 
     private fun addDummyRequest() {

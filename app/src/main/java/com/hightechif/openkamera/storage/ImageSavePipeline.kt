@@ -34,6 +34,10 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * Modern, application-scoped Kotlin Coroutines pipeline for asynchronous photo saving,
  * bounded parallel burst processing, and reactive queue state tracking.
+ *
+ * The queue is measured in cost units (see [ImageSaver.computeRequestCost]), not tasks.
+ * Callers apply back-pressure by checking [queueWouldBlock] before capturing; an accepted
+ * task is never dropped, so [submit] only fails once the pipeline is destroyed.
  */
 class ImageSavePipeline(
     val queueCapacity: Int,
@@ -45,15 +49,6 @@ class ImageSavePipeline(
 ) {
     companion object {
         private const val TAG = "ImageSavePipeline"
-
-        const val QUEUE_COST_JPEG_C = 1
-        const val QUEUE_COST_DNG_C = 70
-
-        fun computeQueueSize(largeMemoryClass: Int): Int {
-            var maxQueueSize = largeMemoryClass / 8
-            if (maxQueueSize < 6) maxQueueSize = 6
-            return maxQueueSize
-        }
     }
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -63,9 +58,9 @@ class ImageSavePipeline(
     }
 
     private val pipelineScope = CoroutineScope(SupervisorJob() + defaultDispatcher + exceptionHandler)
-    private val channel = Channel<SaveTask>(capacity = queueCapacity.coerceAtLeast(6))
+    private val channel = Channel<SaveTask>(capacity = Channel.UNLIMITED)
 
-    private val pendingCount = AtomicInteger(0)
+    private val pendingCost = AtomicInteger(0)
     private val realImageCount = AtomicInteger(0)
     private val activeWorkerCount = AtomicInteger(0)
 
@@ -126,20 +121,23 @@ class ImageSavePipeline(
         }
     }
 
+    /** Every queued task counts as at least 1, so an empty batch still keeps the queue non-idle. */
+    private val SaveTask.queueCost: Int get() = cost.coerceAtLeast(1)
+
     private fun decrementTaskCounts(task: SaveTask) {
-        val remaining = pendingCount.decrementAndGet().coerceAtLeast(0)
+        pendingCost.addAndGet(-task.queueCost)
         if (task.isRealImage) {
-            realImageCount.decrementAndGet().coerceAtLeast(0)
+            realImageCount.decrementAndGet()
         }
         updateState()
         onQueueChanged?.invoke()
     }
 
     private fun updateState() {
-        val pending = pendingCount.get()
+        val pending = pendingCost.get()
         val real = realImageCount.get()
         val active = activeWorkerCount.get()
-        val blocked = queueWouldBlock(QUEUE_COST_JPEG_C)
+        val blocked = queueWouldBlock(ImageSaver.computeRequestCost(false, 1))
 
         _queueStateFlow.update {
             it.copy(
@@ -152,14 +150,14 @@ class ImageSavePipeline(
     }
 
     /**
-     * Submits a save task to the pipeline. Returns true if accepted, false if destroyed or full.
+     * Submits a save task to the pipeline. Returns false only if the pipeline is destroyed.
      */
     fun submit(task: SaveTask): Boolean {
         if (isDestroyed) {
             Log.w(TAG, "Cannot submit task: pipeline is destroyed")
             return false
         }
-        pendingCount.incrementAndGet()
+        pendingCost.addAndGet(task.queueCost)
         if (task.isRealImage) {
             realImageCount.incrementAndGet()
         }
@@ -167,7 +165,7 @@ class ImageSavePipeline(
 
         val result = channel.trySend(task)
         if (!result.isSuccess) {
-            Log.e(TAG, "Failed to send task to channel: $task, isFull=${result.isClosed}")
+            Log.e(TAG, "Failed to send task to channel: $task, isClosed=${result.isClosed}")
             decrementTaskCounts(task)
             return false
         }
@@ -179,12 +177,12 @@ class ImageSavePipeline(
      * Checks whether an incoming batch/photo of a given cost would exceed the capacity.
      */
     fun queueWouldBlock(photoCost: Int): Boolean {
-        val current = pendingCount.get()
+        val current = pendingCost.get()
         if (current == 0) return false
         return (current + photoCost > queueCapacity + 1)
     }
 
-    val currentPendingCount: Int get() = pendingCount.get()
+    val currentPendingCost: Int get() = pendingCost.get()
     val currentRealImageCount: Int get() = realImageCount.get()
 
     /**
@@ -192,7 +190,7 @@ class ImageSavePipeline(
      */
     suspend fun joinAllTasks(timeoutMillis: Long = 10000L): Boolean {
         return withTimeoutOrNull(timeoutMillis.milliseconds) {
-            while (pendingCount.get() > 0 || activeWorkerCount.get() > 0) {
+            while (pendingCost.get() > 0 || activeWorkerCount.get() > 0) {
                 delay(50.milliseconds)
             }
             true
