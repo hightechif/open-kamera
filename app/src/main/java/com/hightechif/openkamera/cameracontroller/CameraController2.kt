@@ -1184,8 +1184,11 @@ class CameraController2(
     override fun release() {
         if (MyDebug.LOG) Log.d(TAG, "release: $this")
         sessionManager.closeCamera()
-        previewBuilder = null
-        previewIsVideoMode = false
+        synchronized(backgroundCameraLock) {
+            previewBuilder = null
+            previewIsVideoMode = false
+            camera = null
+        }
         closePictureImageReader()
         /*if( previewImageReader != null ) {
             previewImageReader.close();
@@ -2676,7 +2679,7 @@ class CameraController2(
             flashValue == "flash_frontscreen_auto" || flashValue == "flash_frontscreen_on"
         useFakePrecaptureMode = if (frontscreenFlash) {
             true
-        } else if (deviceQuirks.requiresFakePrecapture(burstType !== BurstType.BURSTTYPE_NONE)) true
+        } else if (burstType !== BurstType.BURSTTYPE_NONE) true
         else if (cameraSettings.hasIso) true
         else {
             useFakePrecapture

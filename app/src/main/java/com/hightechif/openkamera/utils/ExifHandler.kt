@@ -520,9 +520,21 @@ object ExifHandler {
         }
         
         setCustomExif(exif, customTagArtist, customTagCopyright)
-        
+
+        // Location is normally added via the Camera API, but not for camera extensions, and some
+        // devices (e.g. Pixel 6 Pro) omit it or (Fairphone 5) store 0.0, so add it when missing.
+        if (storeLocation && location != null) {
+            val latLong = exif.latLong
+            if (latLong == null || latLong[0] == 0.0 || latLong[1] == 0.0) {
+                if (MyDebug.LOG) Log.d(TAG, "force store location")
+                exif.setGpsInfo(location)
+            }
+        }
+
         if (using_camera_extensions) {
-            addDateTimeExif(exif, current_date)
+            if (removeDeviceExif == ImageSaver.Request.RemoveDeviceExif.OFF || removeDeviceExif == ImageSaver.Request.RemoveDeviceExif.KEEP_DATETIME) {
+                addDateTimeExif(exif, current_date)
+            }
         } else if (needGPSExifFix(is_jpeg, using_camera2, storeLocation)) {
             fixGPSTimestamp(exif, current_date)
         }

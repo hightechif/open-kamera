@@ -49,24 +49,6 @@ class Camera2DeviceQuirksTest {
         assertEquals(64, nonSamsungQuirks().getMinTonemapPoints())
     }
 
-    // ── requiresFakePrecapture ────────────────────────────────────────────────
-
-    @Test fun requiresFakePrecapture_trueForSamsungInBurstMode() {
-        assertTrue(samsungQuirks().requiresFakePrecapture(isBurstMode = true))
-    }
-
-    @Test fun requiresFakePrecapture_falseForSamsungNotInBurstMode() {
-        assertFalse(samsungQuirks().requiresFakePrecapture(isBurstMode = false))
-    }
-
-    @Test fun requiresFakePrecapture_falseForNonSamsungEvenInBurst() {
-        assertFalse(nonSamsungQuirks().requiresFakePrecapture(isBurstMode = true))
-    }
-
-    @Test fun requiresFakePrecapture_falseForNonSamsungNotInBurst() {
-        assertFalse(nonSamsungQuirks().requiresFakePrecapture(isBurstMode = false))
-    }
-
     // ── supportsZslHint ───────────────────────────────────────────────────────
 
     @Test fun supportsZslHint_trueForSamsung() {

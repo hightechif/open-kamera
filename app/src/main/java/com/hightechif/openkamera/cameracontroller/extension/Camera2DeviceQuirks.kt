@@ -44,20 +44,6 @@ data class Camera2DeviceQuirks(
     }
 
     /**
-     * Returns true if the device requires fake-precapture (torch-based AE convergence) instead
-     * of the standard Camera2 AE precapture trigger.
-     *
-     * Samsung devices require fake precapture for any burst mode (expo/focus/normal/continuous)
-     * because the standard precapture path produces incorrect exposures on their hardware.
-     *
-     * @param isBurstMode true when any burst type other than BURSTTYPE_NONE is active.
-     * @return true if fake precapture should be used for this device and mode.
-     */
-    fun requiresFakePrecapture(isBurstMode: Boolean): Boolean {
-        return isSamsung && isBurstMode
-    }
-
-    /**
      * Returns true if the device benefits from setting [android.hardware.camera2.CaptureRequest.CONTROL_ENABLE_ZSL]
      * to true on still-capture requests (enables HDR+ on Pixel devices, etc.).
      *

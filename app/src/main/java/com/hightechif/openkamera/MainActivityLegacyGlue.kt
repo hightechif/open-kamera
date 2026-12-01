@@ -1323,9 +1323,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
     }
 
     private fun zoomByStep(change: Int) {
-        if (preview.supportsZoom()) {
-            cameraViewModel.onEvent(CameraUiEvent.OnZoomChanged(preview.zoomRatio))
-        }
         var newChange = change
         if (MyDebug.LOG) Log.d(TAG, "zoomByStep: $newChange")
         if (preview.supportsZoom() && newChange != 0) {
@@ -1369,7 +1366,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
     }
 
     fun changeExposure(change: Int) {
-        cameraViewModel.adjustExposure(change)
         var newChange = change
         if (preview.supportsExposures()) {
             if (exposureSeekbarValues != null) {
@@ -1469,7 +1465,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
 
         //speechControl.initSpeechRecognizer()
         initLocation()
-        locationRepository.startLocationUpdates()
         initGyroSensors()
         applicationInterface.imageSaver.onResume()
         soundPoolManager.initSound()
@@ -2055,7 +2050,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
 
     fun clickedCycleFlash(view: View?) {
         if (MyDebug.LOG) Log.d(TAG, "clickedCycleFlash")
-        cameraViewModel.onEvent(CameraUiEvent.OnFlashModeToggleClicked)
         this.mainUI.getOnScreenIcons().clickedCycleFlash()
     }
 
@@ -4683,6 +4677,7 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
 
                         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
                         sharedPreferences.edit {
+                            putBoolean(PreferenceKeys.USING_SAF_PREFERENCE_KEY, true) // can now turn the preference on
                             putString(
                                 PreferenceKeys.SAVE_LOCATION_SAF_PREFERENCE_KEY,
                                 treeUri.toString()
@@ -5570,7 +5565,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                                 lastHapticTime = performHapticFeedback(seekBar, lastHapticTime)
                             }
                         }
-                        cameraViewModel.onEvent(CameraUiEvent.OnExposureStepChanged(newExposure))
                         preview.setExposure(newExposure)
                     }
 
@@ -5667,13 +5661,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                             lastHapticTime = performHapticFeedback(seekBar, lastHapticTime)
                         }
                     }
-                    cameraViewModel.onEvent(
-                        CameraUiEvent.OnZoomChanged(
-                            preview.getZoomRatio(
-                                newZoomFactor
-                            )
-                        )
-                    )
                     preview.zoomTo(
                         newZoomFactor = newZoomFactor,
                         allowSmoothZoom = false,
@@ -6446,12 +6433,14 @@ $captureRateString${resources.getString(R.string.fps)}${
         } else if (isCameraInBackground) {
             if (MyDebug.LOG) Log.d(TAG, "initLocation: camera in background!")
             // we will end up here if app is pause/resumed when camera in background (settings, dialog, etc)
-        } else if (!permissionManager.hasLocationPermission()) {
+        } else if (!applicationInterface.locationSupplier.setupLocationListener()) {
+            // as upstream: only fails (and so only asks for permission) when geotagging is enabled
             if (MyDebug.LOG) Log.d(TAG, "location permission not available, so request permission")
             permissionManager.requestLocationPermission()
-        } else {
+        } else if (applicationInterface.getGeotaggingPref()) {
             locationRepository.startLocationUpdates()
-            applicationInterface.locationSupplier.setupLocationListener()
+        } else {
+            locationRepository.stopLocationUpdates()
         }
     }
 

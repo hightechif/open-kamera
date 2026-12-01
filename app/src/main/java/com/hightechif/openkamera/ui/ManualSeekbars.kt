@@ -69,7 +69,8 @@ class ManualSeekbars {
         currentWhiteBalance: Long
     ) {
         if (MyDebug.LOG) Log.d(TAG, "setProgressSeekbarWhiteBalance")
-        val seekbarValues: MutableList<Long> = seekbarValuesWhiteBalance
+        val seekbarValues: MutableList<Long> = mutableListOf()
+        seekbarValuesWhiteBalance = seekbarValues
 
         // min to max, per 100
         var i = minWhiteBalance

@@ -199,7 +199,8 @@ class PhotoPreferencesRepository(
             PreferenceKeys.REPEAT_INTERVAL_PREFERENCE_KEY,
             "0"
         )
-        return (value?.toLongOrNull() ?: 0L) * 1000L
+        val seconds = value?.toFloatOrNull() ?: 0f
+        return (seconds * 1000).toLong()
     }
 
     fun getRemoveDeviceExifPref(): String {

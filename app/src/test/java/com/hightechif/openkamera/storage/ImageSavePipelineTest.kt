@@ -138,7 +138,7 @@ class ImageSavePipelineTest {
 
         assertEquals(5, savedCount.get())
         assertEquals(0, pipeline.lostRealImageCount)
-        assertEquals(0, pipeline.currentPendingCount)
+        assertEquals(0, pipeline.currentPendingCost)
     }
 
     @Test
@@ -164,7 +164,7 @@ class ImageSavePipelineTest {
         // First saves at 2 s, second is cancelled mid-save at 3 s, third never starts.
         assertEquals(1, pipeline.lostRealImageCount)
         verify(exactly = 1) { rawImages[2].close() }
-        assertEquals(0, pipeline.currentPendingCount)
+        assertEquals(0, pipeline.currentPendingCost)
         assertEquals(0, pipeline.currentRealImageCount)
     }
 
@@ -228,7 +228,7 @@ class ImageSavePipelineTest {
         advanceUntilIdle()
 
         assertEquals(1, savedCount.get())
-        assertEquals(0, pipeline.currentPendingCount)
+        assertEquals(0, pipeline.currentPendingCost)
         assertFalse(pipeline.queueStateFlow.value.isProcessing)
 
         pipeline.destroy()

@@ -39,7 +39,7 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 class ImageSavePipeline(
     val queueCapacity: Int,
-    private val maxConcurrentWorkers: Int = 2,
+    private val maxConcurrentWorkers: Int = 1,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val shutdownTimeoutMillis: Long = 10_000L,

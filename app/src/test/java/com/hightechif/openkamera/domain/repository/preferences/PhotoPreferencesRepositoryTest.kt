@@ -41,6 +41,15 @@ class PhotoPreferencesRepositoryTest {
     }
 
     @Test
+    fun `fractional repeat interval keeps its milliseconds`() {
+        sharedPreferences.edit().putString("preference_burst_interval", "0.5").commit()
+        assertEquals(500L, repository.getRepeatIntervalPref())
+
+        sharedPreferences.edit().putString("preference_burst_interval", "2").commit()
+        assertEquals(2000L, repository.getRepeatIntervalPref())
+    }
+
+    @Test
     fun `test raw preference resolution`() {
         sharedPreferences.edit().putString("preference_raw", "preference_raw_yes").commit()
         assertEquals(RawPref.RAWPREF_JPEG_DNG, repository.getRawPref())

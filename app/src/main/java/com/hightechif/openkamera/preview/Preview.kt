@@ -654,9 +654,6 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
 
             override fun onScaleZoom(scaleFactor: Float) {
                 if (cameraController != null && hasZoom) {
-                    (applicationInterface.context as? com.hightechif.openkamera.MainActivity)?.cameraViewModel?.setZoom(
-                        scaleFactor
-                    )
                     scaleZoom(scaleFactor)
                 }
             }
@@ -773,15 +770,6 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
 
                 if (MyDebug.LOG) {
                     Log.d(TAG, "x, y: " + event.x + ", " + event.y)
-                }
-                val viewW = cameraSurface.view.width.toFloat()
-                val viewH = cameraSurface.view.height.toFloat()
-                if (viewW > 0 && viewH > 0) {
-                    val normX = (event.x / viewW).coerceIn(0.0f, 1.0f)
-                    val normY = (event.y / viewH).coerceIn(0.0f, 1.0f)
-                    (applicationInterface.context as? com.hightechif.openkamera.MainActivity)?.cameraViewModel?.tapToFocus(
-                        android.graphics.PointF(normX, normY)
-                    )
                 }
                 calculatePreviewToCameraMatrix()
                 val coords = PreviewGestureHandler.mapTouchToSensorCoords(
@@ -1121,17 +1109,13 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
         videoRecorderIsPaused = false
         applicationInterface.cameraInOperation(inOperation = false, isVideo = true)
         reconnectCamera(false) // n.b., if something went wrong with video, then we reopen the camera - which may fail (or simply not reopen, e.g., if app is now paused)
-        val validVideoToBroadcast =
-            videoFileInfo.videoUri != null || !videoFileInfo.videoFilename.isNullOrEmpty()
         videoFileInfo.close()
-        if (validVideoToBroadcast) {
-            applicationInterface.stoppedVideo(
-                videoFileInfo.videoMethod,
-                videoFileInfo.videoUri,
-                videoFileInfo.videoFilename
-            )
-            videoFileInfo = VideoFileInfo()
-        }
+        // always called, even after a failed stop (empty videoFileInfo), so the UI leaves recording state
+        applicationInterface.stoppedVideo(
+            videoFileInfo.videoMethod,
+            videoFileInfo.videoUri,
+            videoFileInfo.videoFilename
+        )
         if (nextVideoFileInfo != null) {
             // if nextVideoFileInfo is not-null, it means we received MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING but not
             // MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED, so it is the application responsibility to create the zero-size
@@ -1669,17 +1653,10 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
                 if (MyDebug.LOG) Log.d(TAG, "openCamera coroutine started: $this")
                 var cameraControllerResult: CameraController? = null
                 try {
-                    cameraControllerResult = withContext(Dispatchers.IO) {
-                        openCameraCore(cameraIdF, cameraIdSPhysicalF)
-                    }
-                    if (!isActive) {
-                        if (MyDebug.LOG) {
-                            Log.d(TAG, "openCamera coroutine cancelled while opening")
-                            Log.d(TAG, "camera_controller: $cameraControllerResult")
-                        }
-                        cameraControllerResult?.release()
-                        cameraOpenState = CameraOpenState.CAMERAOPENSTATE_OPENED
-                        return@launch
+                    // assign inside the block: if this job is cancelled while opening, withContext throws
+                    // and discards its return value, but the catch below must still release the controller
+                    withContext(Dispatchers.IO) {
+                        cameraControllerResult = openCameraCore(cameraIdF, cameraIdSPhysicalF)
                     }
                     this@Preview.cameraController = cameraControllerResult
                     cameraOpened()
@@ -6482,14 +6459,14 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
             autofocusInContinuousMode = false
             // check again
             val currentUiFocusValue = currentFocusValue
-            if (currentUiFocusValue != null && cameraController!!.flashValue != currentUiFocusValue && cameraController!!.flashValue == "focus_mode_auto"
+            if (currentUiFocusValue != null && cameraController!!.focusValue != currentUiFocusValue && cameraController!!.focusValue == "focus_mode_auto"
             ) {
                 cameraController!!.cancelAutoFocus()
                 if (MyDebug.LOG) Log.d(
                     TAG,
                     "switch back to: $currentUiFocusValue"
                 )
-                cameraController!!.flashValue = currentUiFocusValue
+                cameraController!!.focusValue = currentUiFocusValue
             } else {
                 if (MyDebug.LOG) Log.d(
                     TAG,
@@ -6542,7 +6519,7 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
                 TAG,
                 "current_ui_focus_value: $currentUiFocusValue"
             )
-            if (currentUiFocusValue != null && cameraController!!.flashValue != currentUiFocusValue && cameraController!!.flashValue == "focus_mode_auto") {
+            if (currentUiFocusValue != null && cameraController!!.focusValue != currentUiFocusValue && cameraController!!.focusValue == "focus_mode_auto") {
                 resetContinuousFocusRunnable = Runnable {
                     if (MyDebug.LOG) Log.d(TAG, "reset_continuous_focus_runnable running...")
                     resetContinuousFocusRunnable = null

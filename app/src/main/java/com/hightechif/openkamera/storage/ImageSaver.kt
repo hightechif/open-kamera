@@ -173,7 +173,9 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
 
         this.pipeline = ImageSavePipeline(
             queueCapacity = initialQueueSize,
-            maxConcurrentWorkers = 2,
+            // one worker, as in Open Camera: saves finish in order, and HDRProcessor/PanoramaProcessor
+            // hold per-request state that is not safe to share between concurrent saves
+            maxConcurrentWorkers = 1,
             onQueueChanged = {
                 mainActivity.runOnUiThread { mainActivity.imageQueueChanged() }
             },
@@ -1708,9 +1710,8 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                     } else {
                         outputStream!!.write(data)
                     }
-                } catch (_: Exception) {
-                    // do nothing
                 } finally {
+                    // write errors propagate to the outer catch, which reports failed_to_save_photo
                     outputStream?.close()
                 }
                 if (MyDebug.LOG) Log.d(TAG, "saveImageNow saved photo")
@@ -1742,8 +1743,6 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                                     "failed to create ParcelFileDescriptor for saveUri: $saveUri"
                                 )
                             }
-                        } catch (_: Exception) {
-                            // do nothing
                         } finally {
                             parcelFileDescriptor?.close()
                         }
