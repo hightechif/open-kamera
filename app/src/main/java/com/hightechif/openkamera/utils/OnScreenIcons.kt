@@ -401,13 +401,8 @@ class OnScreenIcons(private val mainActivity: MainActivity) {
             sharedPreferences.edit {
                 putString(PreferenceKeys.RAW_PREFERENCE_KEY, newValue)
             }
-
-            val isRaw = newValue != "preference_raw_no"
-            mainActivity.cameraViewModel.onEvent(
-                com.hightechif.openkamera.ui.CameraUiEvent.OnRawToggled(
-                    isRaw
-                )
-            )
+            // CameraViewModel observes this preference, so don't also send OnRawToggled: it only knows on and off,
+            // and would overwrite "RAW only"
 
             updateCycleRawIcon()
             mainActivity.applicationInterface.drawPreview.updateSettings()

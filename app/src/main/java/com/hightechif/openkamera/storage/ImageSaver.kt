@@ -1529,6 +1529,22 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
         }
     }
 
+    /** Creates the MediaStore entry for a new photo. Failures are thrown as [IOException], so that the
+     *  callers report them as a failed save.
+     */
+    @Throws(IOException::class)
+    private fun insertIntoMediaStore(folder: Uri, contentValues: ContentValues): Uri {
+        // only catch these exceptions around insert(): elsewhere they would be programming errors
+        val uri = try {
+            mainActivity.contentResolver.insert(folder, contentValues)
+        } catch (e: IllegalArgumentException) {
+            throw IOException("failed to insert into MediaStore", e)
+        } catch (e: IllegalStateException) {
+            throw IOException("failed to insert into MediaStore", e)
+        }
+        return uri ?: throw IOException("MediaStore returned no uri")
+    }
+
     @SuppressLint("SimpleDateFormat")
     private fun saveSingleImageNow(
         request: Request,
@@ -1672,7 +1688,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                     contentValues.put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
                     contentValues.put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
-                saveUri = mainActivity.contentResolver.insert(folder, contentValues)
+                saveUri = insertIntoMediaStore(folder, contentValues)
                 if (MyDebug.LOG) Log.d(TAG, "saveUri: $saveUri")
             } else {
                 picFile = storageUtils.createOutputMediaFile(
@@ -1689,7 +1705,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                 val outputStream =
                     if (picFile != null) FileOutputStream(picFile) else mainActivity.contentResolver.openOutputStream(
                         saveUri!!
-                    )
+                    ) ?: throw IOException("failed to open $saveUri")
                 try {
                     if (bitmapVar != null) {
                         if (MyDebug.LOG) Log.d(
@@ -1702,17 +1718,17 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                                 compressFormat,
                                 request.imageQuality,
                                 request.jpegImages.size,
-                                outputStream!!
+                                outputStream
                             )
                         } else {
-                            bitmapVar.compress(compressFormat, request.imageQuality, outputStream!!)
+                            bitmapVar.compress(compressFormat, request.imageQuality, outputStream)
                         }
                     } else {
-                        outputStream!!.write(data)
+                        outputStream.write(data)
                     }
                 } finally {
                     // write errors propagate to the outer catch, which reports failed_to_save_photo
-                    outputStream?.close()
+                    outputStream.close()
                 }
                 if (MyDebug.LOG) Log.d(TAG, "saveImageNow saved photo")
                 if (MyDebug.LOG) {
@@ -1968,11 +1984,14 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
         var contentValues: ContentValues? = null
         var output: OutputStream? = null
 
+        // same numbering as for JPEGs, see saveImages()
+        val filenameSuffix = if (request.forceSuffix) "_" + request.suffixOffset else ""
+
         try {
             if (storageUtils.isUsingSAF) {
                 saveUri = storageUtils.createOutputMediaFileSAF(
                     StorageUtils.MEDIA_TYPE_IMAGE,
-                    "",
+                    filenameSuffix,
                     "dng",
                     request.currentDate
                 )
@@ -1987,7 +2006,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                 contentValues = ContentValues()
                 val picName = storageUtils.createMediaFilename(
                     StorageUtils.MEDIA_TYPE_IMAGE,
-                    "",
+                    filenameSuffix,
                     0,
                     ".dng",
                     request.currentDate
@@ -2001,12 +2020,12 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                     contentValues.put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
                     contentValues.put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
-                saveUri = mainActivity.contentResolver.insert(folder, contentValues)
+                saveUri = insertIntoMediaStore(folder, contentValues)
                 if (MyDebug.LOG) Log.d(TAG, "saveUri: $saveUri")
             } else {
                 picFile = storageUtils.createOutputMediaFile(
                     StorageUtils.MEDIA_TYPE_IMAGE,
-                    "",
+                    filenameSuffix,
                     "dng",
                     request.currentDate
                 )
@@ -2017,22 +2036,21 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                 output =
                     if (picFile != null) FileOutputStream(picFile) else mainActivity.contentResolver.openOutputStream(
                         saveUri!!
-                    )
-                rawImage.writeImage(output!!)
+                    ) ?: throw IOException("failed to open $saveUri")
+                rawImage.writeImage(output)
                 if (MyDebug.LOG) Log.d(TAG, "saveImageNowRaw saved raw photo")
 
                 if (saveUri == null) {
                     success = true
                 }
 
-                if (rawOnly) {
-                    if (saveUri == null) {
-                        applicationInterface.addLastImage(picFile!!, rawOnly)
-                    } else if (storageUtils.isUsingSAF) {
-                        applicationInterface.addLastImageSAF(saveUri, rawOnly)
-                    } else if (useMediaStore) {
-                        applicationInterface.addLastImageMediaStore(saveUri, rawOnly)
-                    }
+                // also for RAW+JPEG, so that the trash button deletes both files; the JPEG is then the one to share
+                if (saveUri == null) {
+                    applicationInterface.addLastImage(picFile!!, rawOnly)
+                } else if (storageUtils.isUsingSAF) {
+                    applicationInterface.addLastImageSAF(saveUri, rawOnly)
+                } else if (useMediaStore) {
+                    applicationInterface.addLastImageMediaStore(saveUri, rawOnly)
                 }
 
                 val hasnoexifdatetime =

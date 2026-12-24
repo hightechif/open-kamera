@@ -21,8 +21,7 @@ import com.hightechif.openkamera.utils.MyDebug
  * Listener interface through which [MyCaptureCallback] inside [CameraController2] reports
  * capture-result events into [Camera2PhotoPipeline] without creating a direct dependency.
  *
- * All callbacks are invoked from the camera background thread, NOT the UI thread.
- * Implementations must not assume thread affinity.
+ * [onCaptureResultReceived] is invoked from the camera background thread, [onCaptureFailed] from the UI thread.
  */
 interface CaptureStateListener {
     /**
@@ -32,7 +31,8 @@ interface CaptureStateListener {
     fun onCaptureResultReceived(result: CaptureResult)
 
     /**
-     * Called when a still-capture request fails in [MyCaptureCallback.onCaptureFailed].
+     * Called when a request that belongs to a photo fails in [MyCaptureCallback.onCaptureFailed].
+     * Not called for preview frames, which fail now and then without affecting the photo.
      */
     fun onCaptureFailed()
 }
@@ -113,6 +113,9 @@ class Camera2PhotoPipeline(
         fun runFakePrecaptureImpl()
         fun takePictureAfterPrecaptureImpl()
 
+        /** Clears the state of the failed photo or burst, and restarts the preview. Called without the lock. */
+        fun resetAfterFailedCapture()
+
         // Session-type shim (avoids leaking the private enum)
         enum class SessionTypeCompat { NORMAL, EXTENSION }
     }
@@ -128,11 +131,20 @@ class Camera2PhotoPipeline(
 
     override fun onCaptureFailed() {
         if (MyDebug.LOG) Log.d(TAG, "onCaptureFailed — pipeline reset")
+        val errorCb: ErrorCallback?
         synchronized(context.backgroundCameraLock) {
+            if (context.pictureCb == null) return // e.g., another photo of the same burst already failed
             context.jpegTodo = false
             context.rawTodo = false
             context.pictureCb = null
+            errorCb = context.takePictureErrorCb
+            context.takePictureErrorCb = null
+            // don't report error, if camera is closed or closing
+            if (!context.hasCaptureSession()) return
         }
+        // need to call callbacks without a lock
+        context.resetAfterFailedCapture()
+        errorCb?.onError()
     }
 
     // ── Public entry point ────────────────────────────────────────────────────

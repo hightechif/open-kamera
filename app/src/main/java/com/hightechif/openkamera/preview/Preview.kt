@@ -24,7 +24,6 @@ import android.graphics.Point
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.SensorEvent
-import android.hardware.SensorManager
 import android.hardware.camera2.CameraExtensionCharacteristics
 import android.location.Location
 import android.media.CamcorderProfile
@@ -247,6 +246,9 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal var openCameraJob: Job? = null
     internal var closeCameraJob: Job? = null
+
+    // the part of closeCameraJob that runs on a background thread, so it's safe for the main thread to wait for it
+    private var releaseCameraJob: Job? = null
     private var reopenAfterClose: Boolean = false
 
     // whether we have permissions necessary to operate the camera (camera, storage); assume true until we've been denied one of them
@@ -496,15 +498,7 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
     private var successfullyFocused = false
     private var successfullyFocusedTime: Long = -1
 
-    private var hasGravity = false
-    private val gravity = FloatArray(3)
-    private var hasGeomagnetic = false
-    private val geomagnetic = FloatArray(3)
-    private val deviceRotation = FloatArray(9)
-    private val cameraRotation = FloatArray(9)
-    private val deviceInclination = FloatArray(9)
     private var hasGeoDirection = false
-    private val _geoDirection = FloatArray(3) // geo direction in radians
     private var _aspectRatio: Double = 0.0
         set(value) {
             require(value > 0.0)
@@ -520,7 +514,6 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
                 canvasView?.requestLayout()
             }
         }
-    private val newGeoDirection = FloatArray(3)
 
     private val decimalFormat1dp = DecimalFormat("#.#")
 
@@ -1323,28 +1316,31 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
                     if (MyDebug.LOG) Log.d(TAG, "close camera on background async coroutine")
                     cameraOpenState = CameraOpenState.CAMERAOPENSTATE_CLOSING
                     closeCameraJob?.cancel()
-                    closeCameraJob = previewLifecycleScope.launch {
+                    val releaseJob = previewLifecycleScope.launch(Dispatchers.IO) {
                         var asyncDebugTime: Long = 0
                         if (MyDebug.LOG) {
                             Log.d(TAG, "closing camera on background coroutine")
                             asyncDebugTime = System.currentTimeMillis()
                         }
-                        withContext(Dispatchers.IO) {
-                            cameraControllerLocal.stopPreview()
-                            if (MyDebug.LOG) {
-                                Log.d(
-                                    TAG,
-                                    "time to stop preview: " + (System.currentTimeMillis() - asyncDebugTime)
-                                )
-                            }
-                            cameraControllerLocal.release()
-                            if (MyDebug.LOG) {
-                                Log.d(
-                                    TAG,
-                                    "time to release camera controller: " + (System.currentTimeMillis() - asyncDebugTime)
-                                )
-                            }
+                        cameraControllerLocal.stopPreview()
+                        if (MyDebug.LOG) {
+                            Log.d(
+                                TAG,
+                                "time to stop preview: " + (System.currentTimeMillis() - asyncDebugTime)
+                            )
                         }
+                        cameraControllerLocal.release()
+                        if (MyDebug.LOG) {
+                            Log.d(
+                                TAG,
+                                "time to release camera controller: " + (System.currentTimeMillis() - asyncDebugTime)
+                            )
+                        }
+                    }
+                    releaseCameraJob = releaseJob
+                    // not Main.immediate: even if already released, only finish once this method has returned
+                    closeCameraJob = previewLifecycleScope.launch(Dispatchers.Main) {
+                        releaseJob.join()
                         cameraOpenState = CameraOpenState.CAMERAOPENSTATE_CLOSED
                         closeCameraJob = null
                         if (closeCameraCallback != null) {
@@ -6603,7 +6599,6 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
     fun onAccelerometerSensorChanged(event: SensorEvent) {
         previewSensorManager.currentOrientation = this.currentOrientation
         previewSensorManager.onAccelerometerSensorChanged(event)
-        this.hasGravity = previewSensorManager.hasGravity
         this.hasPitchAngle = previewSensorManager.hasPitchAngle
         this.pitchAngle = previewSensorManager.pitchAngle
         this.hasLevelAngle = previewSensorManager.hasLevelAngle
@@ -6647,88 +6642,7 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
 
     fun onMagneticSensorChanged(event: SensorEvent) {
         previewSensorManager.onMagneticSensorChanged(event)
-        this.hasGeomagnetic = previewSensorManager.hasGeomagnetic
         this.hasGeoDirection = previewSensorManager.hasGeoDirection
-    }
-
-    private fun calculateGeoDirection() {
-        if (!this.hasGravity || !this.hasGeomagnetic) {
-            return
-        }
-        if (!SensorManager.getRotationMatrix(
-                this.deviceRotation,
-                this.deviceInclination,
-                this.gravity,
-                this.geomagnetic
-            )
-        ) {
-            return
-        }
-        SensorManager.remapCoordinateSystem(
-            this.deviceRotation, SensorManager.AXIS_X, SensorManager.AXIS_Z,
-            this.cameraRotation
-        )
-        val hasOldGeoDirection = hasGeoDirection
-        this.hasGeoDirection = true
-        //SensorManager.getOrientation(cameraRotation, geoDirection);
-        SensorManager.getOrientation(cameraRotation, newGeoDirection)
-        /*if( MyDebug.LOG ) {
-			Log.d(TAG, "###");
-			Log.d(TAG, "old geoDirection: " + (_geoDirection[0]*180/PI) + ", " + (_geoDirection[1]*180/PI) + ", " + (_geoDirection[2]*180/PI));
-		}*/
-        for (i in 0..2) {
-            var oldCompass = Math.toDegrees(_geoDirection[i].toDouble()).toFloat()
-            val newCompass = Math.toDegrees(newGeoDirection[i].toDouble()).toFloat()
-            oldCompass = if (hasOldGeoDirection) {
-                lowPassFilter(oldCompass, newCompass, 0.1f, 10.0f)
-            } else {
-                newCompass
-            }
-            _geoDirection[i] = Math.toRadians(oldCompass.toDouble()).toFloat()
-        }
-        /*if( MyDebug.LOG ) {
-			Log.d(TAG, "newGeoDirection: " + (newGeoDirection[0]*180/PI) + ", " + (newGeoDirection[1]*180/PI) + ", " + (newGeoDirection[2]*180/PI));
-			Log.d(TAG, "geoDirection: " + (_geoDirection[0]*180/PI) + ", " + (_geoDirection[1]*180/PI) + ", " + (_geoDirection[2]*180/PI));
-		}*/
-    }
-
-    /** Low pass filter, for geommagnetic angles.
-     * @param oldValue Old value in degrees.
-     * @param newValue New value in degrees.
-     */
-    private fun lowPassFilter(
-        oldValue: Float,
-        newValue: Float,
-        smooth: Float,
-        threshold: Float
-    ): Float {
-        // see http://stackoverflow.com/questions/4699417/android-compass-orientation-on-unreliable-low-pass-filter
-        var oldValue = oldValue
-        val diff = abs((newValue - oldValue).toDouble()).toFloat()
-        /*if( MyDebug.LOG )
-			Log.d(TAG, "diff: " + diff);*/
-        oldValue = if (diff < 180.0f) {
-            if (diff > threshold) {
-                /*if( MyDebug.LOG )
-                                 Log.d(TAG, "jump to new value");*/
-                newValue
-            } else {
-                oldValue + smooth * (newValue - oldValue)
-            }
-        } else {
-            if (360.0f - diff > threshold) {
-                /*if( MyDebug.LOG )
-                                 Log.d(TAG, "jump to new value");*/
-                newValue
-            } else {
-                if (oldValue > newValue) {
-                    (oldValue + smooth * ((360 + newValue - oldValue) % 360) + 360) % 360
-                } else {
-                    (oldValue - smooth * ((360 - newValue + oldValue) % 360) + 360) % 360
-                }
-            }
-        }
-        return oldValue
     }
 
     fun hasGeoDirection(): Boolean {
@@ -6738,7 +6652,7 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
     val geoDirection: Double
         /** Returns the geo direction in radians.
          */
-        get() = _geoDirection[0].toDouble()
+        get() = previewSensorManager.getGeoDirectionArray()[0].toDouble()
 
     fun supportsFaceDetection(): Boolean {
         // don't log this, as we call from DrawPreview!
@@ -7361,24 +7275,26 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
         if (cameraOpenState == CameraOpenState.CAMERAOPENSTATE_CLOSING) {
             // If the camera is currently closing on a background thread, then wait until the camera has closed to be safe
             if (MyDebug.LOG) {
-                Log.d(TAG, "wait for closeCameraJob")
+                Log.d(TAG, "wait for releaseCameraJob")
             }
-            if (closeCameraJob != null && closeCameraJob!!.isActive) {
+            val releaseJob = releaseCameraJob
+            if (releaseJob != null && releaseJob.isActive) {
+                // don't wait for closeCameraJob itself: it finishes on this thread, so would never complete
                 val timeS = System.currentTimeMillis()
                 try {
                     runBlocking {
                         withTimeoutOrNull(3000.milliseconds) {
-                            closeCameraJob!!.join()
+                            releaseJob.join()
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e(TAG, "exception while waiting for closeCameraJob to finish", e)
+                    Log.e(TAG, "exception while waiting for releaseCameraJob to finish", e)
                 }
                 if (MyDebug.LOG) {
-                    Log.d(TAG, "done waiting for closeCameraJob")
+                    Log.d(TAG, "done waiting for releaseCameraJob")
                     Log.d(
                         TAG,
-                        "### time after waiting for closeCameraJob: " + (System.currentTimeMillis() - timeS)
+                        "### time after waiting for releaseCameraJob: " + (System.currentTimeMillis() - timeS)
                     )
                 }
             }

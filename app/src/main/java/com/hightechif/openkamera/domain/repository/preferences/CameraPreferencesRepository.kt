@@ -22,7 +22,7 @@ class CameraPreferencesRepository(
         const val CAMERA_ID_DEFAULT = 0
         const val APERTURE_DEFAULT = -1.0f
         const val DEFAULT_FLASH_VALUE = "flash_off"
-        const val DEFAULT_FOCUS_VALUE = "focus_mode_auto"
+        const val DEFAULT_FOCUS_VALUE = "" // none chosen yet: Preview.setFocusPref() then selects continuous focus
         const val DEFAULT_SCENE_MODE = "auto"
         const val DEFAULT_COLOR_EFFECT = "none"
         const val DEFAULT_WHITE_BALANCE = "auto"

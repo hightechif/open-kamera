@@ -277,14 +277,7 @@ class MyApplicationInterface internal constructor(
     override fun useCamera2(): Boolean = cameraApiChoice().useCamera2
 
     override fun getLocation(): Location? {
-        val repoLocation = locationRepository?.getLastKnownLocation()
-        if (repoLocation != null) {
-            return Location("LocationRepository").apply {
-                latitude = repoLocation.latitude
-                longitude = repoLocation.longitude
-                repoLocation.altitude?.let { altitude = it }
-            }
-        }
+        // don't fall back to the system's last known location, as that can be arbitrarily old
         return locationSupplier.location
     }
 

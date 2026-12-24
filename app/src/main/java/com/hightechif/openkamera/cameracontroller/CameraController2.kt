@@ -304,6 +304,9 @@ class CameraController2(
             override fun runFakePrecaptureImpl() = this@CameraController2.runFakePrecapture()
             override fun takePictureAfterPrecaptureImpl() =
                 this@CameraController2.takePictureAfterPrecapture()
+
+            override fun resetAfterFailedCapture() =
+                this@CameraController2.resetAfterFailedCapture()
         },
         deviceQuirks = deviceQuirks
     )
@@ -601,7 +604,7 @@ class CameraController2(
         handler?.postDelayed(object : Runnable {
             override fun run() {
                 if (MyDebug.LOG) Log.d(TAG, "take picture after delay for next slow burst")
-                if (camera != null && hasCaptureSession()) { // make sure camera wasn't released in the meantime
+                if (camera != null && hasCaptureSession() && pictureCb != null) { // make sure camera wasn't released, and the burst didn't fail, in the meantime
                     // check for imageQueueWouldBlock needed for focus bracketing
                     if (pictureCb?.imageQueueWouldBlock(
                             if (imageReaderRaw != null) 1 else 0,
@@ -2109,6 +2112,18 @@ class CameraController2(
         slowBurstStartMs = 0
     }
 
+    /** Called when a photo, or one photo of a burst, failed: abandons the capture and restarts the preview. */
+    private fun resetAfterFailedCapture() {
+        if (MyDebug.LOG) Log.d(TAG, "resetAfterFailedCapture")
+        synchronized(backgroundCameraLock) {
+            runPostCapture = null
+            isContinuousBurstInProgress = false
+            focusBracketingInProgress = false
+            clearPending()
+        }
+        previewCaptureCallback.restorePreviewAfterCapture()
+    }
+
     private fun takePendingRaw() {
         if (MyDebug.LOG) Log.d(TAG, "takePendingRaw")
         // takePendingRaw() always called on UI thread, and pendingRawImage only used on UI thread, so shouldn't need to
@@ -3074,6 +3089,11 @@ class CameraController2(
                 if (MyDebug.LOG) Log.d(TAG, "captureSession already closed!")
                 e.printStackTrace()
                 // got this as a Google Play exception (from onCaptureCompleted->processCompleted) - this means the capture session is already closed
+            } catch (e: IllegalArgumentException) {
+                if (MyDebug.LOG) Log.e(TAG, "failed to set repeating request!")
+                e.printStackTrace()
+                // got this as a Google Play exception due to "Each request must have at least one Surface target"
+                // in theory this should already be caught by the check for !hasCaptureSession(), but apparently not...
             }
         }
     }
@@ -3562,6 +3582,14 @@ class CameraController2(
             }
             e.printStackTrace()
             throw CameraControllerException()
+        } catch (e: UnsupportedOperationException) {
+            // have had crashes from Google Play, from createExtensionSession
+            if (MyDebug.LOG) {
+                Log.e(TAG, "UnsupportedOperationException trying to create capture session")
+                Log.e(TAG, "message: " + e.message)
+            }
+            e.printStackTrace()
+            throw CameraControllerException()
         }
     }
 
@@ -3849,6 +3877,16 @@ class CameraController2(
                     Log.e(TAG, "reason: " + e.reason)
                     Log.e(TAG, "message: " + e.message)
                 }
+                e.printStackTrace()
+                state = STATE_NORMAL
+                precaptureStateChangeTimeMs = -1
+                pushAutofocusCb = autofocusCb
+                autofocusCb = null
+                this.autofocusTimeMs = -1
+                this.captureFollowsAutofocusHint = false
+            } catch (e: IllegalStateException) {
+                // got this as a Google Play exception - this means the capture session is already closed
+                if (MyDebug.LOG) Log.e(TAG, "failed to autofocus, captureSession already closed!")
                 e.printStackTrace()
                 state = STATE_NORMAL
                 precaptureStateChangeTimeMs = -1
@@ -4739,9 +4777,16 @@ class CameraController2(
                             )
                             Log.d(TAG, "n_burst: $nBurst")
                         }
-                        if (nBurst >= 10 || nBurstRaw >= 10) {
-                            // Nokia 8 in std mode without post-processing options doesn't hit this limit (we only hit this
+                        if (pictureCb == null) {
+                            // a photo of the burst failed
+                            if (MyDebug.LOG) Log.d(TAG, "continuous burst was abandoned")
+                        } else if (nBurst >= 5 || nBurstRaw >= 5) {
+                            // Nokia 8 in std mode without post-processing options doesn't hit a limit of 10 (we only hit this
                             // if it's set to "nBurst >= 5")
+                            // But Galaxy S24+ is slower, so need to set this limit not too high (otherwise we have a long
+                            // lag of taking photos after releasing continuous burst). Also with the limit set to 10 or more,
+                            // on Galaxy S24+ the preview can end up pausing during continuous burst, or in some cases
+                            // taking a photo hangs.
                             if (MyDebug.LOG) {
                                 Log.d(
                                     TAG,
@@ -5861,7 +5906,11 @@ class CameraController2(
                 Log.d(TAG, "was image captured?: " + failure.wasImageCaptured())
                 Log.d(TAG, "sequenceId: " + failure.sequenceId)
             }
-            captureStateListener?.onCaptureFailed()
+            // photo requests always have a tag; other requests are for the preview, where a failed frame is harmless
+            if (getRequestTagType(request) != null) {
+                // on UI thread, as images are also received there
+                (context as Activity).runOnUiThread { captureStateListener?.onCaptureFailed() }
+            }
             super.onCaptureFailed(
                 session,
                 request,
@@ -6631,6 +6680,14 @@ class CameraController2(
             handleRawCaptureResult(result)
 
             // actual parsing of image data is done in the imageReader's OnImageAvailableListener()
+            restorePreviewAfterCapture()
+
+            callCheckImagesCompleted()
+        }
+
+        /** Resets the preview from the state needed for the photo, and restarts it.
+         */
+        fun restorePreviewAfterCapture() {
             // need to cancel the autofocus, and restart the preview after taking the photo
             // Camera2Basic does a capture then sets a repeating request - do the same here just to be safe
             // update: this is also important when we do an expo burst (BURSTTYPE_EXPO) with option
@@ -6701,8 +6758,6 @@ class CameraController2(
                     e.printStackTrace()
                 }
             }
-
-            callCheckImagesCompleted()
         }
 
         fun callCheckImagesCompleted() {

@@ -313,8 +313,10 @@ class StorageUtils internal constructor(
                     val isRaw = filenameIsRaw(file.name)
                     setLastMediaScanned(uri, isRaw, hasnoexifdatetime, safUri ?: uri)
                 }
-                announceUri(uri, isNewPicture, isNewVideo)
-                applicationInterface.scannedFile(file, uri)
+                if (uri != null) { // null if the scan failed
+                    announceUri(uri, isNewPicture, isNewVideo)
+                    applicationInterface.scannedFile(file, uri)
+                }
 
                 // If called from video intent, if not using scoped-storage, we'll have saved using File API (even if user preference is SAF), see
                 // MyApplicationInterface.createOutputVideoMethod().

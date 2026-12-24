@@ -6,6 +6,13 @@
  */
 package com.hightechif.openkamera
 
+import android.Manifest
+import android.content.Context
+import android.location.Location
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Looper
+import android.preference.PreferenceManager
 import com.hightechif.openkamera.domain.model.LocationCoordinates
 import com.hightechif.openkamera.domain.repository.ILocationRepository
 import com.hightechif.openkamera.domain.repository.IMediaRepository
@@ -16,18 +23,21 @@ import com.hightechif.openkamera.preferences.FakeSharedPreferences
 import com.hightechif.openkamera.preferences.PreferenceKeys
 import com.hightechif.openkamera.preferences.SettingsRepositoryImpl
 import com.hightechif.openkamera.preview.ApplicationInterface.RawPref
+import com.hightechif.openkamera.preview.Preview
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -71,18 +81,54 @@ class MyApplicationInterfaceUnitTest {
     }
 
     @Test
-    fun getLocation_delegatesToLocationRepository() {
+    fun getLocation_ignoresTheLastKnownLocation() {
+        // The last known location can be days old, so it must never be stored in a photo
         every { mockLocationRepository.getLastKnownLocation() } returns LocationCoordinates(
             latitude = -6.2088,
             longitude = 106.8456,
             altitude = 15.0
         )
 
-        val loc = applicationInterface.getLocation()
-        assertNotNull(loc)
-        assertEquals(-6.2088, loc!!.latitude, 0.0001)
+        assertNull(applicationInterface.getLocation())
+    }
+
+    @Test
+    fun getLocation_returnsTheLiveFixWithItsTimeAndAccuracy() {
+        shadowOf(activity).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        PreferenceManager.getDefaultSharedPreferences(activity).edit()
+            .putBoolean(PreferenceKeys.LOCATION_PREFERENCE_KEY, true).commit()
+        val locationManager = shadowOf(activity.getSystemService(Context.LOCATION_SERVICE) as LocationManager)
+        locationManager.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        assertTrue(applicationInterface.locationSupplier.setupLocationListener())
+
+        val now = System.currentTimeMillis()
+        locationManager.simulateLocation(Location(LocationManager.GPS_PROVIDER).apply {
+            latitude = -6.2088
+            longitude = 106.8456
+            time = now
+            accuracy = 5f
+        })
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val loc = applicationInterface.getLocation()!!
+        assertEquals(-6.2088, loc.latitude, 0.0001)
         assertEquals(106.8456, loc.longitude, 0.0001)
-        assertEquals(15.0, loc.altitude, 0.0001)
+        assertEquals(now, loc.time)
+        assertEquals(5f, loc.accuracy, 0f)
+    }
+
+    @Test
+    fun trashLastImage_deletesBothFilesOfARawAndJpegPhoto() {
+        val jpeg = Uri.parse("content://media/external/images/media/1")
+        val dng = Uri.parse("content://media/external/images/media/2")
+        applicationInterface.addLastImageMediaStore(jpeg, true)
+        applicationInterface.addLastImageMediaStore(dng, false)
+        Preview::class.java.getDeclaredMethod("setPreviewPaused", Boolean::class.java)
+            .apply { isAccessible = true }.invoke(activity.preview, true)
+
+        applicationInterface.trashLastImage()
+
+        assertEquals(listOf(jpeg, dng), shadowOf(activity.contentResolver).deletedUris)
     }
 
     @Test
