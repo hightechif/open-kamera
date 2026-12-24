@@ -6,13 +6,115 @@
  */
 package com.hightechif.openkamera.ui.renderers
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.os.Looper
+import android.preference.PreferenceManager
+import com.hightechif.openkamera.MainActivity
+import com.hightechif.openkamera.R
+import com.hightechif.openkamera.domain.model.GridType
+import com.hightechif.openkamera.preferences.PreferenceKeys
+import com.hightechif.openkamera.ui.CameraUiEvent
+import com.hightechif.openkamera.ui.HudOverlayState
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class GridOverlayRendererTest {
+
+    @Test
+    fun `draw shows every grid when it is chosen in Settings`() {
+        // Arrange
+        val activity = activityWithCamera()
+
+        // Act
+        val notDrawn = gridValues(activity).filter { grid ->
+            chooseInSettings(activity, grid)
+            awaitGrid(activity, grid)
+            shapesDrawn(activity) == 0
+        }
+
+        // Assert
+        assertEquals(listOf("preference_grid_none"), notDrawn)
+    }
+
+    @Test
+    fun `draw shows every grid and the choice is kept when it is chosen in the popup`() {
+        // Arrange
+        val activity = activityWithCamera()
+        val kept = mutableListOf<String?>()
+
+        // Act
+        val notDrawn = gridValues(activity).filter { grid ->
+            // same steps as the grid listener in PopupView
+            chooseInSettings(activity, grid)
+            activity.cameraViewModel.onEvent(CameraUiEvent.OnGridTypeChanged(GridType.fromKey(grid)))
+            awaitGrid(activity, grid)
+            kept += PreferenceManager.getDefaultSharedPreferences(activity)
+                .getString(PreferenceKeys.SHOW_GRID_PREFERENCE_KEY, null)
+            shapesDrawn(activity) == 0
+        }
+
+        // Assert
+        assertEquals(gridValues(activity), kept)
+        assertEquals(listOf("preference_grid_none"), notDrawn)
+    }
+
+    private fun activityWithCamera(): MainActivity =
+        Robolectric.buildActivity(MainActivity::class.java).create().get()
+            .also { it.preview.cameraController = mockk(relaxed = true) }
+
+    private fun gridValues(activity: MainActivity): List<String> =
+        activity.resources.getStringArray(R.array.preference_grid_values).toList()
+
+    private fun chooseInSettings(activity: MainActivity, grid: String) {
+        PreferenceManager.getDefaultSharedPreferences(activity).edit()
+            .putString(PreferenceKeys.SHOW_GRID_PREFERENCE_KEY, grid).commit()
+    }
+
+    /** The settings flow delivers the change from a background thread. */
+    private fun awaitGrid(activity: MainActivity, grid: String) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1000)
+        do {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (activity.cameraViewModel.uiState.value.gridType.key == grid) return
+            Thread.sleep(5)
+        } while (System.nanoTime() < deadline)
+    }
+
+    private fun shapesDrawn(activity: MainActivity): Int {
+        var count = 0
+        val canvas = object : Canvas(Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)) {
+            override fun drawLine(startX: Float, startY: Float, stopX: Float, stopY: Float, paint: Paint) {
+                count++
+            }
+
+            override fun drawOval(oval: RectF, paint: Paint) {
+                count++
+            }
+        }
+        val context = DrawPreviewContext(
+            mainActivity = activity,
+            applicationInterface = activity.applicationInterface,
+            sharedPreferences = PreferenceManager.getDefaultSharedPreferences(activity),
+            hudOverlayState = HudOverlayState(gridType = activity.cameraViewModel.uiState.value.gridType)
+        )
+        GridOverlayRenderer().draw(canvas, context, 0L)
+        return count
+    }
 
     @Test
     fun ruleOfThirds_computesPreciseGridLines() {

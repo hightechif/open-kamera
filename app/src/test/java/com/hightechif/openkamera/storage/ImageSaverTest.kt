@@ -47,6 +47,9 @@ class ImageSaverTest {
     /** The files that the share and trash buttons act on, with whether to share the file. */
     private val lastImages = mutableListOf<Pair<Uri, Boolean>>()
 
+    /** What the gallery button opens, with whether it is treated as RAW. */
+    private val lastMediaScannedIsRaw = mutableListOf<Pair<Uri, Boolean>>()
+
     @Test
     fun `saveImageJpeg shows no error when the photo is saved`() {
         // Arrange
@@ -237,6 +240,42 @@ class ImageSaverTest {
         assertEquals(listOf("IMG.dng"), savedNames)
     }
 
+    @Test
+    fun `saveImageJpeg remembers the photo as not RAW when saving through MediaStore`() {
+        // Arrange
+        val sut = imageSaver(insert = { savedUri })
+
+        // Act
+        sut.saveJpeg()
+
+        // Assert
+        assertEquals(listOf(savedUri to false), lastMediaScannedIsRaw)
+    }
+
+    @Test
+    fun `saveImageJpeg remembers the photo as not RAW when saving to a SAF folder without a file path`() {
+        // Arrange
+        val sut = imageSaver(insert = { null }, safUri = savedUri)
+
+        // Act
+        sut.saveJpeg()
+
+        // Assert
+        assertEquals(listOf(savedUri to false), lastMediaScannedIsRaw)
+    }
+
+    @Test
+    fun `saveImageRaw remembers the photo as RAW when saving RAW only`() {
+        // Arrange
+        val sut = imageSaver(insert = { savedUri }, rawOnly = true)
+
+        // Act
+        sut.saveRaw()
+
+        // Assert
+        assertEquals(listOf(savedUri to true), lastMediaScannedIsRaw)
+    }
+
     private fun assertFailureReported(message: Int) {
         assertEquals(listOf(message), toasts)
         assertEquals("the saving indicator must stop", listOf(true, false), savingIndicator)
@@ -269,6 +308,11 @@ class ImageSaverTest {
         }
         every { storageUtils.createMediaFilename(any(), any(), any(), any(), any()) } answers {
             "IMG${secondArg<String>()}${arg<String>(3)}"
+        }
+
+        every { storageUtils.getFileFromDocumentUriSAF(any(), any()) } returns null
+        every { storageUtils.setLastMediaScanned(any(), any(), any(), any()) } answers {
+            lastMediaScannedIsRaw += firstArg<Uri>() to secondArg()
         }
 
         val applicationInterface = mockk<MyApplicationInterface>(relaxed = true)

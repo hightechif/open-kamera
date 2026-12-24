@@ -305,6 +305,7 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
     private var batteryCheckVideoTimerTask: TimerTask? = null
     var timerEndTime: Long = 0
         private set
+    private var lastTakePhotoTime: Long = -1 // last time we called takePhoto()
     val remainingRepeatPhotos: Int
         get() = captureTimerCoordinator.remainingRepeatPhotos
     private var remainingRestartVideo = 0
@@ -5878,6 +5879,7 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
             Log.e(TAG, "camera not opened in takePhoto!")
             return
         }
+        lastTakePhotoTime = System.currentTimeMillis()
         applicationInterface.cameraInOperation(inOperation = true, isVideo = false)
         val currentUiFocusValue = currentFocusValue
         if (MyDebug.LOG) Log.d(
@@ -6326,8 +6328,14 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
                     "takeRemainingRepeatPhotos: remaining_repeat_photos is now: $remainingRepeatPhotos"
                 )
 
-                val timerDelay: Long = applicationInterface.getRepeatIntervalPref()
-                if (timerDelay == 0L) {
+                var timerDelay: Long = applicationInterface.getRepeatIntervalPref()
+                if (lastTakePhotoTime >= 0) {
+                    // the repeat interval should be measured from when we last requested to take the photo (but before allowing for
+                    // any auto focus), not now (since taking the photo itself can take time)
+                    val elapsedTime = System.currentTimeMillis() - lastTakePhotoTime
+                    if (elapsedTime > 0) timerDelay -= elapsedTime
+                }
+                if (timerDelay <= 0) {
                     // we set skipAutofocus to go straight to taking a photo rather than refocusing, for speed
                     // need to manually set the phase
                     phase = PHASE_TAKING_PHOTO

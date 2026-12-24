@@ -32,8 +32,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.hardware.display.DisplayManager
-import android.hardware.display.DisplayManager.DisplayListener
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -326,8 +324,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
         private set
 
     // handling for lockToLandscape==false:
-
-    private var displayListener: MyDisplayListener? = null
 
     private var hasCachedSystemOrientation = false
     private lateinit var cachedSystemOrientation: SystemOrientation
@@ -1628,71 +1624,6 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
     }
 
 
-    private inner class MyDisplayListener : DisplayListener {
-        private var oldRotation: Int
-
-        init {
-            val rotation = this@MainActivityLegacyGlue.windowManager.defaultDisplay.rotation
-            if (MyDebug.LOG) {
-                Log.d(TAG, "MyDisplayListener")
-                Log.d(TAG, "rotation: $rotation")
-            }
-            oldRotation = rotation
-        }
-
-        override fun onDisplayAdded(displayId: Int) {
-        }
-
-        override fun onDisplayRemoved(displayId: Int) {
-        }
-
-        override fun onDisplayChanged(displayId: Int) {
-            val rotation = this@MainActivityLegacyGlue.windowManager.defaultDisplay.rotation
-            if (MyDebug.LOG) {
-                Log.d(TAG, "onDisplayChanged: $displayId")
-                Log.d(TAG, "rotation: $rotation")
-                Log.d(TAG, "old_rotation: $oldRotation")
-            }
-            if ((rotation == Surface.ROTATION_0 && oldRotation == Surface.ROTATION_180) ||
-                (rotation == Surface.ROTATION_180 && oldRotation == Surface.ROTATION_0) ||
-                (rotation == Surface.ROTATION_90 && oldRotation == Surface.ROTATION_270) ||
-                (rotation == Surface.ROTATION_270 && oldRotation == Surface.ROTATION_90)
-            ) {
-                if (MyDebug.LOG) Log.d(
-                    TAG,
-                    "onDisplayChanged: switched between landscape and reverse orientation"
-                )
-                onSystemOrientationChanged()
-            }
-
-            oldRotation = rotation
-        }
-    }
-
-    /** Creates and registers a display listener, needed to handle switches between landscape and
-     * reverse landscape (without going via portrait) when lockToLandscape==false.
-     */
-    private fun registerDisplayListener() {
-        if (MyDebug.LOG) Log.d(TAG, "registerDisplayListener")
-        if (!LOCK_TO_LANDSCAPE) {
-            displayListener = MyDisplayListener()
-            val displayManager =
-                getSystemService(DISPLAY_SERVICE) as DisplayManager
-            displayManager.registerDisplayListener(displayListener, null)
-        }
-    }
-
-    private fun unregisterDisplayListener() {
-        if (MyDebug.LOG) Log.d(TAG, "unregisterDisplayListener")
-        if (displayListener != null) {
-            val displayManager =
-                getSystemService(DISPLAY_SERVICE) as DisplayManager
-            displayManager.unregisterDisplayListener(displayListener)
-            displayListener = null
-        }
-    }
-
-
     fun performLegacyConfigurationChanged(newConfig: Configuration) {
         if (MyDebug.LOG) Log.d(TAG, "onConfigurationChanged(): " + newConfig.orientation)
         // configuration change can include screen orientation (landscape/portrait) when not locked (when settings is open)
@@ -1702,7 +1633,8 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
     }
 
 
-    private fun onSystemOrientationChanged() {
+    /** Called when the screen orientation has changed, including between landscape and reverse landscape. */
+    fun onSystemOrientationChanged() {
         if (MyDebug.LOG) Log.d(TAG, "onSystemOrientationChanged")
 
         // n.b., need to call this first, before preview.setCameraDisplayOrientation(), since
@@ -3650,7 +3582,7 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                                 (systemOrientation == SystemOrientation.REVERSE_LANDSCAPE && lastSystemOrientation == SystemOrientation.LANDSCAPE)
                                 )
                     ) {
-                        // hack - this should be done via MyDisplayListener.onDisplayChanged(), but that doesn't work on Galaxy S24+ (either MyDisplayListener.onDisplayChanged()
+                        // hack - this should be done via the display listener in OrientationLifecycleManager, but that doesn't work on Galaxy S24+ (either onDisplayChanged()
                         // isn't called, or getDefaultDisplay().getRotation() is still returning the old rotation)
                         if (MyDebug.LOG) Log.d(
                             TAG,

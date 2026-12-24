@@ -1828,7 +1828,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
                             if (updateThumbnail) {
                                 storageUtils.setLastMediaScanned(
                                     saveUri,
-                                    true,
+                                    false,
                                     hasnoexifdatetime,
                                     saveUri
                                 )
@@ -1952,7 +1952,7 @@ class ImageSaver internal constructor(val mainActivity: MainActivity) {
             if (!isImageCaptureIntent) {
                 storageUtils.announceUri(uri = saveUri, isNewPicture = true, isNewVideo = false)
                 if (updateThumbnail) {
-                    storageUtils.setLastMediaScanned(saveUri, true, hasNoExifDateTime, saveUri)
+                    storageUtils.setLastMediaScanned(saveUri, false, hasNoExifDateTime, saveUri)
                 }
             }
         }

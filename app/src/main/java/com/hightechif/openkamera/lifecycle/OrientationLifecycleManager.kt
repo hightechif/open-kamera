@@ -21,6 +21,7 @@ import com.hightechif.openkamera.MainActivity
 import com.hightechif.openkamera.sensors.MagneticSensor
 import com.hightechif.openkamera.utils.MyDebug
 import com.hightechif.openkamera.LOCK_TO_LANDSCAPE
+import kotlin.math.abs
 
 /**
  * Coordinates physical device orientation tracking, display rotation change listening,
@@ -69,6 +70,11 @@ class OrientationLifecycleManager(private val mainActivity: MainActivity) {
         orientationEventListener?.disable()
     }
 
+    /**
+     * Needed to handle 180 degree rotations, such as between landscape and reverse landscape, as
+     * the configuration doesn't change for those. Other rotations are handled in
+     * [MainActivity.onConfigurationChanged].
+     */
     private fun registerDisplayListener() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             if (displayListener == null) {
@@ -79,11 +85,12 @@ class OrientationLifecycleManager(private val mainActivity: MainActivity) {
                     override fun onDisplayRemoved(displayId: Int) {}
                     override fun onDisplayChanged(displayId: Int) {
                         val newRotation = getDisplayRotation()
-                        if (oldRotation != newRotation) {
-                            if (MyDebug.LOG) Log.d(TAG, "display rotation changed from $oldRotation to $newRotation")
-                            oldRotation = newRotation
-                            mainActivity.mainUI.layoutUI()
+                        // rotations are the Surface.ROTATION_* constants, in steps of 90 degrees
+                        if (abs(newRotation - oldRotation) == 2) {
+                            if (MyDebug.LOG) Log.d(TAG, "display rotated by 180 degrees from $oldRotation to $newRotation")
+                            mainActivity.onSystemOrientationChanged()
                         }
+                        oldRotation = newRotation
                     }
                 }
             }
@@ -96,6 +103,8 @@ class OrientationLifecycleManager(private val mainActivity: MainActivity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && displayListener != null) {
             val displayManager = mainActivity.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
             displayManager?.unregisterDisplayListener(displayListener)
+            // the next listener must start from the rotation at that time
+            displayListener = null
         }
     }
 

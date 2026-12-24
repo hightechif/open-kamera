@@ -96,13 +96,7 @@ class HorizonAngleOverlayRenderer : OverlayRenderer {
         val systemOrientation: SystemOrientation = context.mainActivity.systemOrientation
         val systemOrientationPortrait = systemOrientation === SystemOrientation.PORTRAIT
 
-        val uiState = try {
-            context.mainActivity.cameraViewModel.uiState.value
-        } catch (_: Exception) {
-            null
-        }
-        val horizonAngleState = uiState?.horizonAngle
-        val hasLevelAngle: Boolean = preview.hasLevelAngle() || (horizonAngleState != null) || (context.hudOverlayState.horizonAngle != 0.0)
+        val hasLevelAngle: Boolean = preview.hasLevelAngle()
         val actualShowAngleLinePref =
             if (context.applicationInterface.photoMode === PhotoMode.Panorama) {
                 !context.applicationInterface.gyroSensor.isRecording
@@ -113,16 +107,13 @@ class HorizonAngleOverlayRenderer : OverlayRenderer {
         val allowAngleLines = cameraController != null && !preview.isPreviewPaused
 
         if (allowAngleLines && hasLevelAngle && (actualShowAngleLinePref || showPitchLinesPref || showGeoDirectionLinesPref)) {
-            val levelAngle: Double = horizonAngleState?.angleDegrees ?: preview.levelAngle
+            // Don't use the angles from CameraUiState: its level angle knows neither the device orientation
+            // nor the calibration, and its compass angle is in degrees rather than radians
+            val levelAngle: Double = preview.levelAngle
             val hasPitchAngle: Boolean = preview.hasPitchAngle()
             val pitchAngle: Double = preview.pitchAngle
-            val hasGeoDirection: Boolean =
-                preview.hasGeoDirection() || ((uiState?.compassDegrees ?: 0.0f) != 0.0f)
-            val geoDirection: Double = if ((uiState?.compassDegrees ?: 0.0f) != 0.0f) {
-                uiState!!.compassDegrees.toDouble()
-            } else {
-                preview.geoDirection
-            }
+            val hasGeoDirection: Boolean = preview.hasGeoDirection()
+            val geoDirection: Double = preview.geoDirection
 
             val radiusDps =
                 if (context.deviceUiRotation == 90 || context.deviceUiRotation == 270) 60 else 80

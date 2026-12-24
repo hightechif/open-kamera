@@ -46,7 +46,6 @@ import com.hightechif.openkamera.MyApplicationInterface
 import com.hightechif.openkamera.R
 import com.hightechif.openkamera.SystemOrientation
 import com.hightechif.openkamera.cameracontroller.CameraController
-import com.hightechif.openkamera.domain.model.CaptureMode
 import com.hightechif.openkamera.getRotationFromSystemOrientation
 import com.hightechif.openkamera.preferences.PreferenceKeys
 import com.hightechif.openkamera.preview.ApplicationInterface.RawPref
@@ -1117,35 +1116,8 @@ class MainUI(val mainActivity: MainActivity) {
      * Updates main UI views and icons reactively from immutable [CameraUiState].
      */
     fun applyUiState(state: CameraUiState) {
-        val takePhotoButton = mainActivity.findViewById<ImageButton>(R.id.take_photo)
-        if (takePhotoButton != null) {
-            val resource: Int
-            val contentDesc: Int
-            if (state.isRecording) {
-                resource = R.drawable.take_video_recording
-                contentDesc = R.string.stop_video
-            } else if (state.captureMode == CaptureMode.VIDEO) {
-                resource = R.drawable.take_video_selector
-                contentDesc = R.string.start_video
-            } else {
-                resource = R.drawable.take_photo_selector
-                contentDesc = R.string.take_photo
-            }
-            takePhotoButton.setImageResource(resource)
-            takePhotoButton.contentDescription = mainActivity.getString(contentDesc)
-            takePhotoButton.tag = resource
-        }
-
-        val switchVideoButton = mainActivity.findViewById<ImageButton>(R.id.switch_video)
-        if (switchVideoButton != null) {
-            val res =
-                if (state.captureMode == CaptureMode.VIDEO) R.drawable.take_photo else R.drawable.take_video
-            val desc =
-                if (state.captureMode == CaptureMode.VIDEO) R.string.switch_to_photo else R.string.switch_to_video
-            switchVideoButton.setImageResource(res)
-            switchVideoButton.contentDescription = mainActivity.getString(desc)
-            switchVideoButton.tag = res
-        }
+        // from the camera, as state.captureMode is only a saved copy that can differ from the actual mode
+        setTakePhotoIcon()
 
         val pauseVideoButton = mainActivity.findViewById<ImageButton>(R.id.pause_video)
         if (pauseVideoButton != null) {

@@ -17,7 +17,7 @@ class UiHudPreferencesRepository(
 ) {
 
     companion object {
-        const val DEFAULT_PREVIEW_SIZE = "preference_preview_size_display"
+        const val DEFAULT_PREVIEW_SIZE = "preference_preview_size_wysiwyg"
         const val DEFAULT_LOCK_ORIENTATION = "none"
         const val DEFAULT_GRID = "preference_grid_none"
         const val DEFAULT_GHOST_IMAGE = "preference_ghost_image_off"

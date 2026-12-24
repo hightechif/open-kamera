@@ -940,7 +940,9 @@ class StorageUtils internal constructor(
         val uri: Uri,
         val date: Long, // for mediastore==true, video==false only
         val orientation: Int,
-        val filename: String
+        val filename: String,
+        /** The save folder's bucket if the search was limited to it, or null if any folder was searched. */
+        val bucketId: String? = null
     ) {
         /** Returns a mediastore uri. If this Media object was not created by a mediastore uri, then
          * this will try to convert using MediaStore.getMediaUri(), but if this fails the function
@@ -1244,7 +1246,7 @@ class StorageUtils internal constructor(
                 }
                 if (MyDebug.LOG) Log.d(TAG, "video: $video")
 
-                media = Media(true, id, video, uri, date, orientation, filename!!)
+                media = Media(true, id, video, uri, date, orientation, filename!!, bucketId)
 
                 if (MyDebug.LOG) {
                     // debug
@@ -1549,7 +1551,16 @@ class StorageUtils internal constructor(
                         "latest video date: " + videoMedia.date + " : " + Date(videoMedia.date)
                     )
                 }
-                if (imageMedia.date >= videoMedia.date) {
+                // getLatestMedia() falls back to other folders if there is none in the save folder,
+                // but an image/video in the save folder is still preferred, even if a video/image
+                // elsewhere is newer
+                if (imageMedia.bucketId != null && videoMedia.bucketId == null) {
+                    if (MyDebug.LOG) Log.d(TAG, "only the image is in the save folder")
+                    media = imageMedia
+                } else if (imageMedia.bucketId == null && videoMedia.bucketId != null) {
+                    if (MyDebug.LOG) Log.d(TAG, "only the video is in the save folder")
+                    media = videoMedia
+                } else if (imageMedia.date >= videoMedia.date) {
                     if (MyDebug.LOG) Log.d(TAG, "latest image is newer")
                     media = imageMedia
                 } else {

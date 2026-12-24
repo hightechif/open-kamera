@@ -42,6 +42,19 @@ class UiHudPreferencesRepositoryTest {
     }
 
     @Test
+    fun `getPreviewSizePref matches the photo shape when the user never chose a preview size`() {
+        // the default shown in Settings, see preferences_sub_preview.xml
+        assertEquals("preference_preview_size_wysiwyg", repository.getPreviewSizePref())
+    }
+
+    @Test
+    fun `getPreviewSizePref keeps the preview size the user chose`() {
+        sharedPreferences.edit().putString("preference_preview_size", "preference_preview_size_display").commit()
+
+        assertEquals("preference_preview_size_display", repository.getPreviewSizePref())
+    }
+
+    @Test
     fun `test touch capture mode resolution`() {
         sharedPreferences.edit().putString("preference_touch_capture", "single").commit()
         assertTrue(repository.getTouchCapturePref())

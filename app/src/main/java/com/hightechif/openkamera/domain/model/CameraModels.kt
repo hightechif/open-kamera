@@ -49,7 +49,14 @@ enum class GridType(val key: String) {
     PHI_GRID("preference_grid_phi_3x3"),
     GRID_4X2("preference_grid_4x2"),
     CROSSHAIR("preference_grid_crosshair"),
-    GOLDEN_SPIRAL("preference_grid_golden_spiral");
+    GOLDEN_SPIRAL("preference_grid_golden_spiral"),
+    GOLDEN_SPIRAL_RIGHT("preference_grid_golden_spiral_right"),
+    GOLDEN_SPIRAL_LEFT("preference_grid_golden_spiral_left"),
+    GOLDEN_SPIRAL_UPSIDE_DOWN_RIGHT("preference_grid_golden_spiral_upside_down_right"),
+    GOLDEN_SPIRAL_UPSIDE_DOWN_LEFT("preference_grid_golden_spiral_upside_down_left"),
+    GOLDEN_TRIANGLE_1("preference_grid_golden_triangle_1"),
+    GOLDEN_TRIANGLE_2("preference_grid_golden_triangle_2"),
+    DIAGONALS("preference_grid_diagonals");
 
     companion object {
         fun fromKey(key: String): GridType {

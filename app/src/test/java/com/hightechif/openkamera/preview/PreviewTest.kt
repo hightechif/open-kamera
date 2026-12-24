@@ -155,6 +155,63 @@ class PreviewTest {
         )
     }
 
+    @Test
+    fun `repeat interval is measured from the start of the last photo`() {
+        // Arrange
+        val pictures = openCameraForRepeatedPhotos(intervalSeconds = "10")
+        val start = System.currentTimeMillis()
+        sut.takePicturePressed(photoSnapshot = false, continuousFastBurst = false)
+
+        // Act: taking the photo takes 600 ms
+        Thread.sleep(600)
+        pictures.single().onCompleted()
+
+        // Assert
+        assertTrue(sut.isOnTimer)
+        assertEquals(10_000.0, (sut.timerEndTime - start).toDouble(), 300.0)
+    }
+
+    @Test
+    fun `repeat takes the next photo at once when the last one took longer than the interval`() {
+        // Arrange
+        val pictures = openCameraForRepeatedPhotos(intervalSeconds = "0.5")
+        sut.takePicturePressed(photoSnapshot = false, continuousFastBurst = false)
+
+        // Act
+        Thread.sleep(600)
+        pictures.single().onCompleted()
+
+        // Assert
+        assertEquals(2, pictures.size)
+    }
+
+    @Test
+    fun `repeat takes the next photo at once when there is no interval`() {
+        // Arrange
+        val pictures = openCameraForRepeatedPhotos(intervalSeconds = "0")
+        sut.takePicturePressed(photoSnapshot = false, continuousFastBurst = false)
+
+        // Act
+        pictures.single().onCompleted()
+
+        // Assert
+        assertEquals(2, pictures.size)
+    }
+
+    /** Returns the callbacks of the photos requested from the camera. */
+    private fun openCameraForRepeatedPhotos(intervalSeconds: String): List<CameraController.PictureCallback> {
+        val pictures = mutableListOf<CameraController.PictureCallback>()
+        val camera = mockk<CameraController>(relaxed = true)
+        every { camera.takePicture(capture(pictures), any()) } answers { }
+        sut.cameraController = camera
+        setField("hasSurface", true)
+        PreferenceManager.getDefaultSharedPreferences(activity).edit()
+            .putString(PreferenceKeys.REPEAT_MODE_PREFERENCE_KEY, "3")
+            .putString(PreferenceKeys.REPEAT_INTERVAL_PREFERENCE_KEY, intervalSeconds)
+            .commit()
+        return pictures
+    }
+
     private fun openCameraWithFocusModes() {
         sut.cameraController = mockk(relaxed = true)
         setField(
