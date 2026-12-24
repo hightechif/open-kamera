@@ -14,10 +14,12 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,6 +98,8 @@ class ImageSavePipeline(
                         break
                     }
                     processTask(workerIndex, task)
+                    // hasNext() does not check for cancellation while tasks are buffered
+                    ensureActive()
                 }
             }
             workerJobs.add(job)
@@ -107,7 +111,9 @@ class ImageSavePipeline(
         updateState()
         try {
             if (MyDebug.LOG) Log.d(TAG, "Worker $workerIndex executing task: $task")
-            withContext(ioDispatcher) {
+            // NonCancellable: this task has left the channel, so if destroy() cancelled the worker
+            // before the save started, discardUnstartedTasks() could not count the image as lost.
+            withContext(NonCancellable + ioDispatcher) {
                 taskExecutor?.invoke(task)
             }
         } catch (e: CancellationException) {
@@ -206,7 +212,7 @@ class ImageSavePipeline(
 
     /**
      * Stops accepting tasks and lets the workers drain the queue. If draining takes longer than
-     * [shutdownTimeoutMillis], the workers are cancelled and tasks that never started are
+     * [shutdownTimeoutMillis], the workers stop after the task they hold and the tasks still queued are
      * discarded and counted in [lostRealImageCount].
      */
     fun destroy() {

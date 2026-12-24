@@ -13,7 +13,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -161,11 +163,50 @@ class ImageSavePipelineTest {
         pipeline.destroy()
         advanceUntilIdle()
 
-        // First saves at 2 s, second is cancelled mid-save at 3 s, third never starts.
+        // First saves at 2 s, second is mid-save at 3 s and ends at 4 s, third never starts.
         assertEquals(1, pipeline.lostRealImageCount)
         verify(exactly = 1) { rawImages[2].close() }
         assertEquals(0, pipeline.currentPendingCost)
         assertEquals(0, pipeline.currentRealImageCount)
+    }
+
+    @Test
+    fun `destroy saves the photo the worker holds when shutdown times out between saves`() = runTest {
+        // Arrange
+        // Two dispatchers, as in the app: with a shared one, withContext() skips the dispatch
+        // during which the worker can be cancelled.
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val savedIndices = mutableListOf<Int>()
+        val rawImages = List(3) { mockk<RawImage>(relaxed = true) }
+        val sut = ImageSavePipeline(
+            queueCapacity = 10,
+            maxConcurrentWorkers = 1,
+            defaultDispatcher = StandardTestDispatcher(testScheduler),
+            ioDispatcher = ioDispatcher,
+            shutdownTimeoutMillis = 3000L,
+            taskExecutor = { task ->
+                withContext(ioDispatcher) {
+                    val index = rawImages.indexOf((task as SaveTask.SaveRaw).rawImage)
+                    if (index == 0) delay(3000L)
+                    savedIndices += index
+                    true
+                }
+            }
+        )
+        rawImages.forEach { sut.submit(SaveTask.SaveRaw(rawImage = it)) }
+        // Start the first save before destroy(), so it ends just before the timeout fires.
+        runCurrent()
+
+        // Act
+        sut.destroy()
+        advanceUntilIdle()
+
+        // Assert
+        assertEquals(listOf(0, 1), savedIndices)
+        assertEquals(1, sut.lostRealImageCount)
+        verify(exactly = 0) { rawImages[1].close() }
+        verify(exactly = 1) { rawImages[2].close() }
+        assertEquals(0, sut.currentPendingCost)
     }
 
     @Test
