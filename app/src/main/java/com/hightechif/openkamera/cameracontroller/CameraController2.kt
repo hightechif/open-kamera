@@ -89,6 +89,7 @@ class CameraController2(
 
     // used to improve performance for subsequent CameraController2 objects; key is the cameraIdS string, value is a CameraFeaturesCache object
     private val cameraFeaturesCaches: MutableMap<String, CameraFeaturesCache>
+    @Volatile
     private var camera: CameraDevice? = null
     private var cameraIdS: String // ID string of logical camera
     private val cameraIdSPhysical: String? // if non-null, ID string of underlying physical camera
@@ -218,6 +219,10 @@ class CameraController2(
 
     // lock to synchronize between UI thread and the background "CameraBackground" thread/handler
     internal val backgroundCameraLock = Any()
+
+    // set when the app pauses, which is shortly before the camera is released on a background thread
+    @Volatile
+    private var appIsPaused = false
 
     val callbackDispatcher = Camera2StateCallbackDispatcher()
     val sessionManager = Camera2SessionManager()
@@ -1182,6 +1187,10 @@ class CameraController2(
         synchronized(backgroundCameraLock) {
             sessionManager.closeCaptureSession()
         }
+    }
+
+    override fun onAppPaused() {
+        appIsPaused = true
     }
 
     override fun release() {
@@ -3052,7 +3061,10 @@ class CameraController2(
 
     @Throws(CameraAccessException::class)
     private fun setRepeatingRequest() {
-        setRepeatingRequest(previewBuilder?.build())
+        // build under the lock, as a preview starting in the background adds its surfaces to previewBuilder
+        synchronized(backgroundCameraLock) {
+            setRepeatingRequest(previewBuilder?.build())
+        }
     }
 
     @Throws(CameraAccessException::class)
@@ -3167,10 +3179,58 @@ class CameraController2(
         return sessionManager.createOutputConfigurations(surfaces, cameraIdSPhysical)
     }
 
+    /** Calls createSession, on the camera thread if there is a callback. This must not hold backgroundCameraLock:
+     * creating a session can take seconds, and the UI thread needs that lock (e.g., when the user taps to focus).
+     */
+    private fun launchCameraSession(
+        callback: PreviewStartCallback?,
+        createSession: (CameraDevice) -> Unit
+    ) {
+        if (callback == null) {
+            camera?.let(createSession)
+            return
+        }
+        handler?.post {
+            val device = camera
+            if (device == null || appIsPaused) {
+                if (MyDebug.LOG) Log.d(TAG, "camera closed or app paused before starting the session")
+                return@post
+            }
+            try {
+                createSession(device)
+            } catch (e: CameraAccessException) {
+                onBackgroundSessionFailed(callback, e)
+            } catch (e: RuntimeException) {
+                // some devices throw NullPointerException, IllegalArgumentException or UnsupportedOperationException;
+                // IllegalStateException and SecurityException happen if the camera closes in the meantime
+                onBackgroundSessionFailed(callback, e)
+            }
+        }
+    }
+
+    private fun onBackgroundSessionFailed(callback: PreviewStartCallback, e: Exception) {
+        Log.e(TAG, "failed to create capture session in the background", e)
+        reportPreviewStart(callback, started = false)
+    }
+
+    private fun reportPreviewStart(callback: PreviewStartCallback, started: Boolean) {
+        (context as Activity).runOnUiThread {
+            if (camera == null || appIsPaused) {
+                if (MyDebug.LOG) Log.d(TAG, "camera closed or app paused while starting the preview")
+            } else if (started) {
+                callback.onStarted()
+            } else {
+                callback.onFailed()
+            }
+        }
+    }
+
+    /** @param callback See startPreview(). */
     @Throws(CameraControllerException::class)
     internal fun createCaptureSession(
         videoRecorder: MediaRecorder?,
-        wantPhotoVideoRecording: Boolean
+        wantPhotoVideoRecording: Boolean,
+        callback: PreviewStartCallback? = null
     ) {
         if (MyDebug.LOG) Log.d(TAG, "create capture session")
 
@@ -3278,9 +3338,9 @@ class CameraController2(
                     session: CameraCaptureSession?,
                     eSession: CameraExtensionSession?
                 ) {
-                    if (camera == null) {
+                    if (camera == null || appIsPaused) {
                         if (MyDebug.LOG) {
-                            Log.d(TAG, "camera is closed")
+                            Log.d(TAG, "camera is closed or app is pausing")
                         }
                         synchronized(backgroundCameraLock) {
                             callbackDone = true
@@ -3288,9 +3348,13 @@ class CameraController2(
                         }
                         return
                     }
+                    var started = false
                     synchronized(backgroundCameraLock) {
                         captureSession = session
                         extensionSession = eSession
+                        if (sessionType == SessionType.SESSIONTYPE_EXTENSION) {
+                            resetCaptureResultInfo() // important as extension modes don't receive capture result info
+                        }
                         previewBuilder?.addTarget(this@CameraController2._surfaceTexture)
                         if (videoRecorder != null) {
                             if (MyDebug.LOG) {
@@ -3303,6 +3367,7 @@ class CameraController2(
                         }
                         try {
                             setRepeatingRequest()
+                            started = true
                         } catch (e: CameraAccessException) {
                             if (MyDebug.LOG) {
                                 Log.e(TAG, "failed to start preview")
@@ -3311,7 +3376,7 @@ class CameraController2(
                             }
                             e.printStackTrace()
                             // we indicate that we failed to start the preview by setting captureSession back to null
-                            // this will cause a CameraControllerException to be thrown below
+                            // this will cause a CameraControllerException to be thrown below, if there is no callback
                             captureSession = null
                             extensionSession = null
                         }
@@ -3320,6 +3385,7 @@ class CameraController2(
                         callbackDone = true
                         (backgroundCameraLock as Object).notifyAll()
                     }
+                    callback?.let { reportPreviewStart(it, started) }
                 }
 
                 override fun onConfigured(session: CameraCaptureSession) {
@@ -3337,7 +3403,8 @@ class CameraController2(
                         callbackDone = true
                         (backgroundCameraLock as Object).notifyAll()
                     }
-                    // don't throw CameraControllerException here, as won't be caught - instead we throw CameraControllerException below
+                    // don't throw CameraControllerException here, as won't be caught - instead we throw CameraControllerException below, if there is no callback
+                    callback?.let { reportPreviewStart(it, started = false) }
                 }
 
                 override fun onConfigureFailed(session: CameraCaptureSession) {
@@ -3478,7 +3545,7 @@ class CameraController2(
                             }
                         }
                     )
-                    camera?.createExtensionSession(extensionConfiguration)
+                    launchCameraSession(callback) { it.createExtensionSession(extensionConfiguration) }
                 }
                 isVideoHighSpeed = false
             } else if (videoRecorder != null && wantVideoHighSpeed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -3490,13 +3557,15 @@ class CameraController2(
                         SessionConfiguration.SESSION_HIGH_SPEED, outputs,
                         executor!!, myStateCallback
                     )
-                    camera?.createCaptureSession(sessionConfiguration)
+                    launchCameraSession(callback) { it.createCaptureSession(sessionConfiguration) }
                 } else {
-                    camera?.createConstrainedHighSpeedCaptureSession(
-                        surfaces,
-                        myStateCallback,
-                        handler
-                    )
+                    launchCameraSession(callback) {
+                        it.createConstrainedHighSpeedCaptureSession(
+                            surfaces,
+                            myStateCallback,
+                            handler
+                        )
+                    }
                 }
                 isVideoHighSpeed = true
             } else {
@@ -3511,13 +3580,15 @@ class CameraController2(
                             SessionConfiguration.SESSION_REGULAR, outputs,
                             executor!!, myStateCallback
                         )
-                        camera?.createCaptureSession(sessionConfiguration)
+                        launchCameraSession(callback) { it.createCaptureSession(sessionConfiguration) }
                     } else {
-                        camera?.createCaptureSession(
-                            surfaces,
-                            myStateCallback,
-                            handler
-                        )
+                        launchCameraSession(callback) {
+                            it.createCaptureSession(
+                                surfaces,
+                                myStateCallback,
+                                handler
+                            )
+                        }
                     }
                     isVideoHighSpeed = false
                 } catch (e: NullPointerException) {
@@ -3531,6 +3602,10 @@ class CameraController2(
                     e.printStackTrace()
                     throw CameraControllerException()
                 }
+            }
+            if (callback != null) {
+                if (MyDebug.LOG) Log.d(TAG, "session is being created in the background")
+                return
             }
             if (MyDebug.LOG) Log.d(TAG, "wait until session created...")
             // n.b., we use the backgroundCameraLock lock instead of a separate lock, so that it's safe to call this
@@ -3556,9 +3631,6 @@ class CameraController2(
                     TAG,
                     "created extensionSession: $extensionSession"
                 )
-            }
-            if (sessionType == SessionType.SESSIONTYPE_EXTENSION) {
-                resetCaptureResultInfo() // important as extension modes don't receive capture result info
             }
             synchronized(backgroundCameraLock) {
                 if (!hasCaptureSession()) {
@@ -3595,7 +3667,7 @@ class CameraController2(
     }
 
     @Throws(CameraControllerException::class)
-    override fun startPreview() {
+    override fun startPreview(callback: PreviewStartCallback?) {
         if (MyDebug.LOG) Log.d(TAG, "startPreview")
 
         if (!cameraSettings.hasAfMode && initialFocusMode != null && sessionType != SessionType.SESSIONTYPE_EXTENSION) {
@@ -3627,10 +3699,11 @@ class CameraController2(
                     // do via CameraControllerException instead of previewErrorCb, so caller immediately knows preview has failed
                     throw CameraControllerException()
                 }
+                callback?.onStarted()
                 return
             }
         }
-        createCaptureSession(null, false)
+        createCaptureSession(null, false, callback)
     }
 
     override fun stopRepeating() {

@@ -91,6 +91,7 @@ import java.util.Date
 import java.util.Timer
 import java.util.TimerTask
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -2400,73 +2401,78 @@ class MyApplicationInterface internal constructor(
                 )
                 mainActivity.finish()
             }
-        } else if (done) {
-            // create thumbnail
-            val debugTime = System.currentTimeMillis()
-            var thumbnail: Bitmap? = null
-            var pfdSaf: ParcelFileDescriptor? =
-                null // keep a reference to this as long as retriever, to avoid risk of pfdSaf being garbage collected
-            val retriever = MediaMetadataRetriever()
+        } else if (done && !mainActivity.isAppPaused) {
+            // reading a frame can take seconds on some devices, which froze the app when stopping a video
+            // not needed when pausing, as resuming updates the gallery icon
+            thread(name = "VideoThumbnail") { createVideoThumbnail(videoMethod, uri, filename) }
+        }
+    }
+
+    private fun createVideoThumbnail(videoMethod: VideoMethod, uri: Uri?, filename: String?) {
+        val debugTime = System.currentTimeMillis()
+        var thumbnail: Bitmap? = null
+        var pfdSaf: ParcelFileDescriptor? =
+            null // keep a reference to this as long as retriever, to avoid risk of pfdSaf being garbage collected
+        val retriever = MediaMetadataRetriever()
+        try {
+            if (videoMethod === VideoMethod.FILE) {
+                val file = File(filename)
+                retriever.setDataSource(file.path)
+            } else {
+                pfdSaf = context.contentResolver.openFileDescriptor(uri!!, "r")
+                retriever.setDataSource(pfdSaf!!.fileDescriptor)
+            }
+            thumbnail = retriever.getFrameAtTime(-1)
+        } catch (e: FileNotFoundException) {
+            // video file wasn't saved or corrupt video file?
+            Log.d(TAG, "failed to find thumbnail")
+            e.printStackTrace()
+        } catch (e: RuntimeException) {
+            Log.d(TAG, "failed to find thumbnail")
+            e.printStackTrace()
+        } finally {
             try {
-                if (videoMethod === VideoMethod.FILE) {
-                    val file = File(filename)
-                    retriever.setDataSource(file.path)
-                } else {
-                    pfdSaf = context.contentResolver.openFileDescriptor(uri!!, "r")
-                    retriever.setDataSource(pfdSaf!!.fileDescriptor)
-                }
-                thumbnail = retriever.getFrameAtTime(-1)
-            } catch (e: FileNotFoundException) {
-                // video file wasn't saved or corrupt video file?
-                Log.d(TAG, "failed to find thumbnail")
-                e.printStackTrace()
-            } catch (e: RuntimeException) {
-                Log.d(TAG, "failed to find thumbnail")
-                e.printStackTrace()
-            } finally {
-                try {
-                    retriever.release()
-                } catch (_: RuntimeException) {
-                    // ignore
-                } catch (_: IOException) {
-                }
-                try {
-                    pfdSaf?.close()
-                } catch (e: IOException) {
-                    e.printStackTrace()
-                }
+                retriever.release()
+            } catch (_: RuntimeException) {
+                // ignore
+            } catch (_: IOException) {
             }
-            if (thumbnail != null) {
-                val galleryButton: ImageButton = mainActivity.findViewById(R.id.gallery)
-                val width = thumbnail.width
-                val height = thumbnail.height
-                if (MyDebug.LOG) Log.d(
-                    TAG,
-                    "    video thumbnail size $width x $height"
-                )
-                if (width > galleryButton.width) {
-                    val scale = galleryButton.width.toFloat() / width
-                    val newWidth = (scale * width).roundToInt()
-                    val newHeight = (scale * height).roundToInt()
-                    if (MyDebug.LOG) Log.d(
-                        TAG,
-                        "    scale video thumbnail to $newWidth x $newHeight"
-                    )
-                    val scaledThumbnail = thumbnail.scale(newWidth, newHeight)
-                    // careful, as scaledThumbnail is sometimes not a copy!
-                    if (scaledThumbnail != thumbnail) {
-                        thumbnail.recycle()
-                        thumbnail = scaledThumbnail
-                    }
-                }
-                val thumbnailF: Bitmap = thumbnail
-                mainActivity.runOnUiThread { updateThumbnail(thumbnailF, true) }
+            try {
+                pfdSaf?.close()
+            } catch (e: IOException) {
+                e.printStackTrace()
             }
+        }
+        if (thumbnail != null) {
+            val galleryButton: ImageButton = mainActivity.findViewById(R.id.gallery)
+            val width = thumbnail.width
+            val height = thumbnail.height
             if (MyDebug.LOG) Log.d(
                 TAG,
-                "    time to create thumbnail: " + (System.currentTimeMillis() - debugTime)
+                "    video thumbnail size $width x $height"
             )
+            if (width > galleryButton.width) {
+                val scale = galleryButton.width.toFloat() / width
+                val newWidth = (scale * width).roundToInt()
+                val newHeight = (scale * height).roundToInt()
+                if (MyDebug.LOG) Log.d(
+                    TAG,
+                    "    scale video thumbnail to $newWidth x $newHeight"
+                )
+                val scaledThumbnail = thumbnail.scale(newWidth, newHeight)
+                // careful, as scaledThumbnail is sometimes not a copy!
+                if (scaledThumbnail != thumbnail) {
+                    thumbnail.recycle()
+                    thumbnail = scaledThumbnail
+                }
+            }
+            val thumbnailF: Bitmap = thumbnail
+            mainActivity.runOnUiThread { updateThumbnail(thumbnailF, true) }
         }
+        if (MyDebug.LOG) Log.d(
+            TAG,
+            "    time to create thumbnail: " + (System.currentTimeMillis() - debugTime)
+        )
     }
 
     override fun restartedVideo(videoMethod: VideoMethod, uri: Uri?, filename: String?) {

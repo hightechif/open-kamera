@@ -708,11 +708,27 @@ abstract class CameraController internal constructor(val cameraId: Int) {
         // dummy implementation
     }
 
+    /** The result of starting the preview in the background. Called on the UI thread, and not called at all
+     * if the camera closes or the app pauses before the preview has started.
+     */
+    interface PreviewStartCallback {
+        fun onStarted()
+        fun onFailed()
+    }
+
     /** Starts the camera preview.
-     * @throws CameraControllerException if the camera preview fails to start.
+     * @param callback If null, this waits until the preview has started. Otherwise CameraController2 starts the
+     * preview on a background thread and reports the result to the callback.
+     * @throws CameraControllerException if the camera preview fails to start before this function returns. The
+     * callback is not called in that case.
      */
     @Throws(CameraControllerException::class)
-    abstract fun startPreview()
+    abstract fun startPreview(callback: PreviewStartCallback? = null)
+
+    /** Tells the camera that the app is pausing, so a preview still starting in the background must not go ahead. */
+    open fun onAppPaused() {
+        // only relevant for CameraController2
+    }
 
     /** Only relevant for CameraController2: stops the repeating burst for the previous (so effectively
      * stops the preview), but does not close the capture session for the preview (for that, using

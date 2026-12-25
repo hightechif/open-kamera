@@ -1832,9 +1832,13 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
                 )
             }
 
-            setupCamera(takePhoto)
-            if (this.usingAndroidL) {
-                configureTransform()
+            // only on Android 14+, as in Open Camera
+            val inBackground =
+                usingAndroidL && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            setupCamera(takePhoto, inBackground) {
+                if (this.usingAndroidL) {
+                    configureTransform()
+                }
             }
         }
 
@@ -1909,8 +1913,14 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
      * Important to call this when switching between photo and video mode, as ApplicationInterface
      * preferences/parameters may be different (since we can support taking photos in video snapshot
      * mode, but this may have different parameters).
+     * @param inBackground See startCameraPreview().
+     * @param onFinished See startCameraPreview().
      */
-    fun setupCamera(takePhoto: Boolean) {
+    fun setupCamera(
+        takePhoto: Boolean,
+        inBackground: Boolean = false,
+        onFinished: () -> Unit = {}
+    ) {
         if (MyDebug.LOG) Log.d(TAG, "setupCamera()")
         var debugTime: Long = 0
         if (MyDebug.LOG) {
@@ -2106,14 +2116,23 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
             )
         }
         // Must call startCameraPreview after checking if face detection is present - probably best to call it after setting all parameters that we want
-        startCameraPreview()
+        startCameraPreview(inBackground) {
+            setupCameraAfterPreviewStart(takePhoto, doStartupFocus, debugTime)
+            onFinished()
+        }
         if (MyDebug.LOG) {
             Log.d(
                 TAG,
-                "setupCamera: time after starting camera preview: " + (System.currentTimeMillis() - debugTime)
+                "setupCamera: total time after setupCamera: " + (System.currentTimeMillis() - debugTime)
             )
         }
+    }
 
+    private fun setupCameraAfterPreviewStart(
+        takePhoto: Boolean,
+        doStartupFocus: Boolean,
+        debugTime: Long
+    ) {
         // must be done after setting parameters, as this function may set parameters
         // also needs to be done after starting preview for some devices (e.g., Nexus 7)
         if (this.hasZoom) {
@@ -2183,13 +2202,6 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
                     manual = false
                 ) // so we get the autofocus when starting up - we do this on a delay, as calling it immediately means the autofocus doesn't seem to work properly sometimes (at least on Galaxy Nexus)
             }, 500)
-        }
-
-        if (MyDebug.LOG) {
-            Log.d(
-                TAG,
-                "setupCamera: total time after setupCamera: " + (System.currentTimeMillis() - debugTime)
-            )
         }
     }
 
@@ -5027,6 +5039,11 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
             this.phase = PHASE_NORMAL
             return
         }
+        if (isPreviewStarting()) {
+            if (MyDebug.LOG) Log.d(TAG, "don't take photo, preview is still starting")
+            this.phase = PHASE_NORMAL
+            return
+        }
         if (isVideo && continuousFastBurst) {
             Log.e(TAG, "continuous_fast_burst not supported for video mode")
             this.phase = PHASE_NORMAL
@@ -5345,6 +5362,14 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
         }
         if (!this.hasSurface) {
             if (MyDebug.LOG) Log.d(TAG, "preview surface not yet available")
+            this.phase = PHASE_NORMAL
+            applicationInterface.cameraInOperation(inOperation = false, isVideo = false)
+            if (isVideo) applicationInterface.cameraInOperation(inOperation = false, isVideo = true)
+            return
+        }
+        if (isPreviewStarting()) {
+            // e.g., a timer that ends while the preview is starting
+            if (MyDebug.LOG) Log.d(TAG, "don't take photo, preview is still starting")
             this.phase = PHASE_NORMAL
             applicationInterface.cameraInOperation(inOperation = false, isVideo = false)
             if (isVideo) applicationInterface.cameraInOperation(inOperation = false, isVideo = true)
@@ -6366,7 +6391,7 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
             if (MyDebug.LOG) Log.d(TAG, "camera not opened!")
         } else if (!this.hasSurface) {
             if (MyDebug.LOG) Log.d(TAG, "preview surface not yet available")
-        } else if (previewStartedState == PREVIEW_NOT_STARTED) {
+        } else if (previewStartedState != PREVIEW_STARTED) {
             if (MyDebug.LOG) Log.d(TAG, "preview not yet started")
         } else if (!(manual && this.isVideo) && (this.isVideoRecording || this.isTakingPhotoOrOnTimer)) {
             // if taking a video, we allow manual autofocuses
@@ -6556,49 +6581,76 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
         if (MyDebug.LOG) Log.d(TAG, "autoFocusCompleted exit")
     }
 
-    fun startCameraPreview() {
-        var debugTime: Long = 0
-        if (MyDebug.LOG) {
-            Log.d(TAG, "startCameraPreview")
-            debugTime = System.currentTimeMillis()
+    /** Start the camera preview, if it isn't already running or starting.
+     * @param inBackground If true, don't block the UI thread until the preview has started.
+     * @param onFinished Called on the UI thread when the preview is running, or failed to start. Not called if
+     * the preview was already starting, or if the camera is closed before the preview has started.
+     */
+    fun startCameraPreview(inBackground: Boolean = false, onFinished: () -> Unit = {}) {
+        val debugTime = System.currentTimeMillis()
+        if (MyDebug.LOG) Log.d(TAG, "startCameraPreview, in background? $inBackground")
+        if (isPreviewStarting()) {
+            if (MyDebug.LOG) Log.d(TAG, "preview is already starting")
+            return
         }
-        if (cameraController != null && !this.isTakingPhotoOrOnTimer && previewStartedState == PREVIEW_NOT_STARTED) {
-            if (MyDebug.LOG) Log.d(TAG, "starting the camera preview")
-            run {
-                if (MyDebug.LOG) Log.d(TAG, "setRecordingHint: $isVideo")
-                cameraController!!.setRecordingHint(this.isVideo)
-            }
-            setPreviewFps()
-            try {
-                cameraController!!.startPreview()
-                countCameraStartPreview++
-            } catch (e: CameraControllerException) {
-                if (MyDebug.LOG) Log.d(TAG, "CameraControllerException trying to startPreview")
-                e.printStackTrace()
-                applicationInterface.onFailedStartPreview()
-                return
-            }
-            this.previewStartedState = PREVIEW_STARTED
-            if (MyDebug.LOG) {
-                Log.d(
+        val controller = cameraController
+        if (controller == null || this.isTakingPhotoOrOnTimer || isPreviewStarted) {
+            this.isPreviewPaused = false
+            this.setupContinuousFocusMove()
+            onFinished()
+            return
+        }
+
+        if (MyDebug.LOG) Log.d(TAG, "starting the camera preview, set recording hint: $isVideo")
+        controller.setRecordingHint(this.isVideo)
+        setPreviewFps()
+        val callback = object : CameraController.PreviewStartCallback {
+            override fun onStarted() = finish { onPreviewStarted(controller) }
+
+            override fun onFailed() = finish { onPreviewFailedToStart() }
+
+            private fun finish(applyResult: () -> Unit) {
+                if (cameraController !== controller || !isPreviewStarting()) {
+                    if (MyDebug.LOG) Log.d(TAG, "camera was closed while the preview was starting")
+                    return
+                }
+                applyResult()
+                if (MyDebug.LOG) Log.d(
                     TAG,
-                    "startCameraPreview: time after starting camera preview: " + (System.currentTimeMillis() - debugTime)
+                    "startCameraPreview: time to start preview: " + (System.currentTimeMillis() - debugTime)
                 )
+                onFinished()
             }
-            if (this.usingFaceDetection) {
-                if (MyDebug.LOG) Log.d(TAG, "start face detection")
-                cameraController!!.startFaceDetection()
-                _facesDetected = emptyArray()
+        }
+        previewStartedState = PREVIEW_IS_STARTING
+        try {
+            if (inBackground) {
+                controller.startPreview(callback)
+            } else {
+                controller.startPreview()
+                callback.onStarted()
             }
+        } catch (e: CameraControllerException) {
+            Log.e(TAG, "failed to start preview", e)
+            callback.onFailed()
+        }
+    }
+
+    private fun onPreviewStarted(controller: CameraController) {
+        countCameraStartPreview++
+        previewStartedState = PREVIEW_STARTED
+        if (this.usingFaceDetection) {
+            if (MyDebug.LOG) Log.d(TAG, "start face detection")
+            controller.startFaceDetection()
+            _facesDetected = emptyArray()
         }
         this.isPreviewPaused = false
         this.setupContinuousFocusMove()
-        if (MyDebug.LOG) {
-            Log.d(
-                TAG,
-                "startCameraPreview: total time for startCameraPreview: " + (System.currentTimeMillis() - debugTime)
-            )
-        }
+    }
+
+    private fun onPreviewFailedToStart() {
+        previewStartedState = PREVIEW_NOT_STARTED
+        applicationInterface.onFailedStartPreview()
     }
 
     val previewSensorManager: com.hightechif.openkamera.preview.sensor.PreviewSensorManager by lazy {
@@ -7241,8 +7293,11 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
     fun onPause(activityIsPausing: Boolean = true) {
         if (MyDebug.LOG) Log.d(TAG, "onPause")
         this.isPaused = true
-        if (activityIsPausing) this.appIsPaused =
-            true // note, if activityIsPaused==false, we don't change appIsPaused, in case app was paused indicated via a separate call to onPause
+        if (activityIsPausing) {
+            this.appIsPaused =
+                true // note, if activityIsPaused==false, we don't change appIsPaused, in case app was paused indicated via a separate call to onPause
+            cameraController?.onAppPaused()
+        }
 
         if (cameraOpenState == CameraOpenState.CAMERAOPENSTATE_OPENING) {
             if (MyDebug.LOG) Log.d(TAG, "cancel openCameraJob")

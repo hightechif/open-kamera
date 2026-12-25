@@ -1695,7 +1695,8 @@ class MainUI(val mainActivity: MainActivity) {
         mSelectingExposureUIElement = false
         if (isExposureUIOpen) {
             closeExposureUI()
-        } else if (mainActivity.preview.cameraController != null && mainActivity.supportsExposureButton()
+        } else if (mainActivity.preview.cameraController != null && !mainActivity.preview.isPreviewStarting()
+            && mainActivity.supportsExposureButton()
         ) {
             setupExposureUI()
             if (mainActivity.bluetoothRemoteControl.remoteEnabled()) {
@@ -2638,6 +2639,11 @@ class MainUI(val mainActivity: MainActivity) {
         }
         if (mainActivity.preview.cameraController == null) {
             if (MyDebug.LOG) Log.d(TAG, "camera not opened!")
+            return
+        }
+        if (mainActivity.preview.isPreviewStarting()) {
+            // the popup can change settings that need to restart the preview
+            if (MyDebug.LOG) Log.d(TAG, "preview is still starting")
             return
         }
 

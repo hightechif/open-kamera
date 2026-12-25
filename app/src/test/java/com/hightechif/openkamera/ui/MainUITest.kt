@@ -13,9 +13,16 @@ import android.preference.PreferenceManager
 import android.widget.ImageButton
 import com.hightechif.openkamera.MainActivity
 import com.hightechif.openkamera.R
+import com.hightechif.openkamera.cameracontroller.CameraController
 import com.hightechif.openkamera.domain.model.CaptureMode
 import com.hightechif.openkamera.preferences.PreferenceKeys
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,6 +99,67 @@ class MainUITest {
 
         // Assert
         assertIcons(R.drawable.take_photo_selector, R.string.take_photo, R.drawable.take_video, R.string.switch_to_video)
+    }
+
+    @Test
+    fun `the settings popup only opens once the preview has started`() {
+        // Arrange
+        val previewStart = startPreviewInBackground()
+
+        // Act
+        sut.togglePopupSettings()
+        val openWhileStarting = sut.popupIsOpen()
+        previewStart.onStarted()
+        sut.togglePopupSettings()
+
+        // Assert
+        assertFalse(openWhileStarting)
+        assertTrue(sut.popupIsOpen())
+    }
+
+    @Test
+    fun `the exposure controls only open once the preview has started`() {
+        // Arrange
+        val previewStart = startPreviewInBackground()
+        activity.preview.javaClass.getDeclaredField("exposures").apply { isAccessible = true }
+            .set(activity.preview, listOf("-1", "0", "1"))
+        assertTrue(activity.supportsExposureButton())
+
+        // Act
+        sut.toggleExposureUI()
+        val openWhileStarting = sut.isExposureUIOpen
+        previewStart.onStarted()
+        sut.toggleExposureUI()
+
+        // Assert
+        assertFalse(openWhileStarting)
+        assertTrue(sut.isExposureUIOpen)
+    }
+
+    @Test
+    fun `a setting changed while the preview is starting restarts the camera with the new setting`() {
+        // Arrange
+        startPreviewInBackground()
+        val camera = activity.preview.cameraController!!
+
+        // Act
+        activity.updateForSettings(true)
+
+        // Assert
+        verify(timeout = 5000) { camera.release() }
+        assertNull(activity.preview.cameraController)
+    }
+
+    /** Opens a camera whose preview is still starting; returns how the camera reports the result. */
+    private fun startPreviewInBackground(): CameraController.PreviewStartCallback {
+        lateinit var callback: CameraController.PreviewStartCallback
+        val camera = mockk<CameraController>(relaxed = true)
+        every { camera.startPreview(any()) } answers { callback = firstArg() }
+        every { camera.sceneMode } returns CameraController.SCENE_MODE_DEFAULT
+        every { camera.tonemapProfile } returns CameraController.TonemapProfile.TONEMAPPROFILE_OFF
+        activity.preview.cameraController = camera
+        activity.preview.startCameraPreview(inBackground = true)
+        return callback
     }
 
     /** Panorama needs a gyroscope, an accelerometer and enough memory. */

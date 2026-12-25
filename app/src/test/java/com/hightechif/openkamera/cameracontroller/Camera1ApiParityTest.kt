@@ -77,6 +77,7 @@ class Camera1ApiParityTest {
         ).associateWith { NO_CAPTURE_RESULTS } + mapOf(
             "getUseCamera2FakeFlash" to "Camera2-only concept (torch-based fake flash); Camera1 uses real flash modes",
             "setUseCamera2FakeFlash" to "Camera2-only concept (torch-based fake flash); Camera1 uses real flash modes",
+            "onAppPaused" to "Camera1 always waits for the preview to start, so no start can still be running when the app pauses",
             "needsFlash" to "Camera1 cannot predict whether the flash will fire; base class documents 'false if not known'",
             "needsFrontScreenFlash" to "Camera1 handles front-screen flash inside takePicture (fixed delay), and has no query for it",
             "shouldCoverPreview" to "Cover-preview mechanism is CameraController2-only (see CameraController KDoc)",

@@ -7,17 +7,15 @@
  */
 package com.hightechif.openkamera.test
 
+import android.os.SystemClock
 import android.preference.PreferenceManager
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.matcher.ViewMatchers
+import com.hightechif.openkamera.MainActivity
 import com.hightechif.openkamera.MyApplicationInterface
 import com.hightechif.openkamera.R
 import com.hightechif.openkamera.preferences.PreferenceKeys
-import org.hamcrest.Matchers.anyOf
-import org.hamcrest.Matchers.endsWith
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -39,14 +37,10 @@ class PhotoInstrumentedTest : BaseInstrumentedTest() {
         val savedCount = getActivityValue { it.preview.countCameraAutoFocus }
         Log.d(TAG, "saved count_cameraAutoFocus: $savedCount")
 
-        onView(
-            anyOf(
-                ViewMatchers.withClassName(endsWith("MySurfaceView")),
-                ViewMatchers.withClassName(endsWith("MyTextureView"))
-            )
-        ).perform(click())
-
+        // Tap and check without leaving the UI thread. The app switches back to continuous focus 3 seconds after
+        // focusing, and a slow device can take longer than that to become idle after an Espresso click.
         onActivity { activity ->
+            tapPreview(activity)
             TestUtils.touchToFocusChecks(
                 activity,
                 singleTapPhoto,
@@ -67,6 +61,21 @@ class PhotoInstrumentedTest : BaseInstrumentedTest() {
         }
         if (waitAfterFocus && !singleTapPhoto && !doubleTapPhoto) {
             Thread.sleep(3000)
+        }
+    }
+
+    /** Taps the center of the preview. Must be called on the UI thread. */
+    private fun tapPreview(activity: MainActivity) {
+        val view = activity.preview.view
+        val location = IntArray(2)
+        view.getLocationInWindow(location)
+        val x = location[0] + view.width / 2f
+        val y = location[1] + view.height / 2f
+        val downTime = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            activity.dispatchTouchEvent(event)
+            event.recycle()
         }
     }
 

@@ -224,6 +224,169 @@ class PreviewTest {
         assertEquals(Rect(-1000, -1000, -900, -900), focusAreas.single().rect)
     }
 
+    @Test
+    fun `the preview is starting until the camera reports that it has started`() {
+        // Arrange
+        val camera = SlowPreviewCamera()
+        var finished = 0
+
+        // Act
+        sut.startCameraPreview(inBackground = true) { finished++ }
+        val startingAtFirst = sut.isPreviewStarting() && !sut.isPreviewStarted && finished == 0
+        camera.callback.onStarted()
+
+        // Assert
+        assertTrue(startingAtFirst)
+        assertTrue(sut.isPreviewStarted)
+        assertEquals(1, finished)
+    }
+
+    @Test
+    fun `the preview can be started again after it failed to start in the background`() {
+        // Arrange
+        val camera = SlowPreviewCamera()
+        sut.startCameraPreview(inBackground = true)
+
+        // Act
+        camera.callback.onFailed()
+        val startedAfterFailure = sut.isPreviewStarted || sut.isPreviewStarting()
+        sut.startCameraPreview(inBackground = true)
+        camera.callback.onStarted()
+
+        // Assert
+        assertFalse(startedAfterFailure)
+        assertTrue(sut.isPreviewStarted)
+    }
+
+    @Test
+    fun `the shutter button takes no photo while the preview is starting and works afterwards`() {
+        // Arrange
+        val camera = SlowPreviewCamera()
+        sut.startCameraPreview(inBackground = true)
+
+        // Act
+        sut.takePicturePressed(photoSnapshot = false, continuousFastBurst = false)
+        verify(exactly = 0) { camera.controller.takePicture(any(), any()) }
+        camera.callback.onStarted()
+        sut.takePicturePressed(photoSnapshot = false, continuousFastBurst = false)
+
+        // Assert
+        verify(exactly = 1) { camera.controller.takePicture(any(), any()) }
+    }
+
+    @Test
+    fun `tapping while the preview is starting neither focuses nor starts it again`() {
+        // Arrange
+        val camera = SlowPreviewCamera()
+        sut.view.layout(0, 0, 1000, 1000)
+        sut.startCameraPreview(inBackground = true)
+
+        // Act
+        tap(500f, 500f)
+
+        // Assert
+        assertTrue(sut.isPreviewStarting())
+        assertFalse(sut.isFocusWaiting)
+        verify(exactly = 0) { camera.controller.setFocusAndMeteringArea(any()) }
+        verify(exactly = 0) { camera.controller.autoFocus(any(), any()) }
+        assertEquals(1, camera.starts)
+    }
+
+    @Test
+    fun `requesting focus only focuses once the preview has started`() {
+        // Arrange
+        val camera = SlowPreviewCamera()
+        every { camera.controller.supportsAutoFocus() } returns true
+        sut.startCameraPreview(inBackground = true)
+
+        // Act
+        sut.requestAutoFocus()
+        val waitingWhileStarting = sut.isFocusWaiting
+        camera.callback.onStarted()
+        sut.requestAutoFocus()
+
+        // Assert
+        assertFalse(waitingWhileStarting)
+        assertTrue(sut.isFocusWaiting)
+    }
+
+    @Test
+    fun `a preview that starts after the app paused is ignored`() {
+        // Arrange
+        val camera = SlowPreviewCamera()
+        var finished = false
+        sut.startCameraPreview(inBackground = true) { finished = true }
+
+        // Act
+        sut.onPause()
+        camera.callback.onStarted()
+
+        // Assert
+        verify { camera.controller.onAppPaused() }
+        assertFalse(sut.isPreviewStarted)
+        assertFalse(finished)
+    }
+
+    @Test
+    fun `a preview that starts after switching camera does not count for the new camera`() {
+        // Arrange
+        val oldCamera = SlowPreviewCamera()
+        sut.startCameraPreview(inBackground = true)
+        sut.pausePreview(stopPreview = false)
+        SlowPreviewCamera()
+        sut.startCameraPreview(inBackground = true)
+
+        // Act
+        oldCamera.callback.onStarted()
+
+        // Assert
+        assertFalse(sut.isPreviewStarted)
+        assertTrue(sut.isPreviewStarting())
+    }
+
+    @Test
+    fun `opening the camera starts the preview in the background on Android 14`() {
+        // Act
+        val camera = openCamera2()
+
+        // Assert
+        assertEquals(1, camera.starts)
+        assertTrue(sut.isPreviewStarting())
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun `opening the camera waits for the preview before Android 14`() {
+        // Act
+        openCamera2()
+
+        // Assert
+        assertTrue(sut.isPreviewStarted)
+    }
+
+    private fun openCamera2(): SlowPreviewCamera {
+        val camera = SlowPreviewCamera()
+        setField("usingAndroidL", true)
+        Preview::class.java.getDeclaredMethod("cameraOpened").apply { isAccessible = true }.invoke(sut)
+        return camera
+    }
+
+    /** A camera whose preview only starts when the test calls [callback]. */
+    private inner class SlowPreviewCamera {
+        val controller = mockk<CameraController>(relaxed = true)
+        lateinit var callback: CameraController.PreviewStartCallback
+        var starts = 0
+
+        init {
+            every { controller.startPreview(any()) } answers {
+                starts++
+                firstArg<CameraController.PreviewStartCallback?>()?.let { callback = it }
+            }
+            sut.cameraController = controller
+            setField("hasSurface", true)
+        }
+    }
+
     /** Shows a 1000 x 1000 pixel preview; returns the areas the camera is told to focus on. */
     private fun openCameraForTapToFocus(): List<CameraController.Area> {
         val focusAreas = mutableListOf<CameraController.Area>()

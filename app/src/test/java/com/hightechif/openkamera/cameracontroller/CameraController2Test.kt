@@ -31,6 +31,7 @@ import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +44,9 @@ import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.Collections
 import java.util.Hashtable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** The real [CameraController2] on a scripted capture session: what it does when the camera reports failures. */
 @RunWith(RobolectricTestRunner::class)
@@ -226,6 +230,114 @@ class CameraController2Test {
     }
 
     @Test
+    fun `startPreview in the background returns before the camera is ready and reports when it is`() {
+        // Arrange
+        val camera = useSlowCamera { it.onConfigured(session) }
+
+        // Act
+        sut.startPreview(previewResult)
+        idle()
+        val eventsWhileStarting = events.toList()
+        camera.finish()
+
+        // Assert
+        assertEquals(emptyList<String>(), eventsWhileStarting)
+        assertEquals(listOf("onStarted"), events)
+        verify(atLeast = 1) { session.setRepeatingRequest(any(), any(), any()) }
+    }
+
+    @Test
+    fun `tapping to focus does not wait for a preview that is starting in the background`() {
+        // Arrange
+        val camera = useSlowCamera { it.onConfigured(session) }
+        sut.startPreview(previewResult)
+        camera.awaitCall()
+
+        // Act: what Preview calls for a tap
+        sut.cancelAutoFocus()
+        sut.setFocusAndMeteringArea(listOf(CameraController.Area(Rect(-50, -50, 50, 50), 1000)))
+        sut.setExposureCompensation(1)
+        val stillStarting = camera.isBusy()
+        camera.finish()
+
+        // Assert
+        assertTrue("the tap waited for the camera", stillStarting)
+        assertEquals(listOf("onStarted"), events)
+    }
+
+    @Test
+    fun `startPreview in the background reports a failure when the camera refuses the session`() {
+        // Arrange
+        val camera = useSlowCamera { it.onConfigureFailed(session) }
+
+        // Act
+        sut.startPreview(previewResult)
+        camera.finish()
+
+        // Assert
+        assertEquals(listOf("onFailed"), events)
+    }
+
+    @Test
+    fun `startPreview in the background reports a failure when creating the session throws`() {
+        // Arrange
+        val camera = useSlowCamera { throw UnsupportedOperationException() }
+
+        // Act
+        sut.startPreview(previewResult)
+        camera.finish()
+
+        // Assert
+        assertEquals(listOf("onFailed"), events)
+        assertNull(camera.crash)
+    }
+
+    @Test
+    fun `startPreview in the background reports nothing when the camera closes in the meantime`() {
+        // Arrange
+        val camera = useSlowCamera { throw IllegalStateException("CameraDevice was already closed") }
+        sut.startPreview(previewResult)
+        camera.awaitCall()
+
+        // Act
+        setField("camera", null)
+        camera.finish()
+
+        // Assert
+        assertEquals(emptyList<String>(), events)
+        assertNull(camera.crash)
+    }
+
+    @Test
+    fun `startPreview in the background does not start the preview when the app pauses in the meantime`() {
+        // Arrange
+        val camera = useSlowCamera { it.onConfigured(session) }
+        sut.startPreview(previewResult)
+        camera.awaitCall()
+
+        // Act
+        sut.onAppPaused()
+        camera.finish()
+
+        // Assert
+        assertEquals(emptyList<String>(), events)
+        verify(exactly = 0) { session.setRepeatingRequest(any(), any(), any()) }
+    }
+
+    @Test
+    fun `startPreview without a callback waits until the preview has started`() {
+        // Arrange
+        val camera = useSlowCamera { callback -> thread { callback.onConfigured(session) } }
+        camera.finishSoon()
+
+        // Act
+        sut.startPreview()
+
+        // Assert
+        verify(atLeast = 1) { session.setRepeatingRequest(any(), any(), any()) }
+    }
+
+    @Test
     fun `takePicture reports one error when the photo fails in an extension mode`() {
         // Arrange
         val callback = useExtensionSession()
@@ -294,6 +406,61 @@ class CameraController2Test {
 
         // Assert
         assertEquals(listOf("onStarted", "onPictureTaken", "onCompleted"), events)
+    }
+
+    private val previewResult = object : CameraController.PreviewStartCallback {
+        override fun onStarted() { events += "onStarted" }
+        override fun onFailed() { events += "onFailed" }
+    }
+
+    /** A camera that has no session yet, and is busy creating one until [finish] is called. */
+    private inner class SlowCamera {
+        private val called = CountDownLatch(1)
+        private val ready = CountDownLatch(1)
+        private val done = CountDownLatch(1)
+        @Volatile
+        var crash: Throwable? = null
+
+        fun work(answer: () -> Unit) {
+            called.countDown()
+            ready.await(5, TimeUnit.SECONDS)
+            try {
+                answer()
+            } finally {
+                done.countDown()
+            }
+        }
+
+        fun awaitCall() = assertTrue(called.await(5, TimeUnit.SECONDS))
+
+        fun isBusy() = done.count == 1L
+
+        fun finish() {
+            awaitCall()
+            ready.countDown()
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            // everything the camera thread still had to do
+            if (sut.handler!!.looper.thread.isAlive) shadowOf(sut.handler!!.looper).idle()
+            idle()
+        }
+
+        fun finishSoon() { thread { Thread.sleep(100); ready.countDown() } }
+    }
+
+    private fun useSlowCamera(answer: (CameraCaptureSession.StateCallback) -> Unit): SlowCamera {
+        val slowCamera = SlowCamera()
+        val device = mockk<CameraDevice>(relaxed = true)
+        @Suppress("DEPRECATION")
+        every { device.createCaptureSession(any<List<Surface>>(), any(), any()) } answers {
+            val callback = secondArg<CameraCaptureSession.StateCallback>()
+            slowCamera.work { answer(callback) }
+        }
+        sut.stopPreview()
+        clearMocks(session, answers = false)
+        setField("camera", device)
+        setField("_surfaceTexture", Surface(SurfaceTexture(0)))
+        sut.handler!!.looper.thread.setUncaughtExceptionHandler { _, e -> slowCamera.crash = e }
+        return slowCamera
     }
 
     /** Switches to a vendor extension such as Night; returns the callback given with the last photo. */

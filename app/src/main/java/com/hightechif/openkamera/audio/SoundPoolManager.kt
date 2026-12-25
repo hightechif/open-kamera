@@ -14,6 +14,7 @@ import android.media.SoundPool
 import android.util.Log
 import android.util.SparseIntArray
 import com.hightechif.openkamera.utils.MyDebug
+import kotlin.concurrent.thread
 
 
 /** Manages loading and playing sounds, via SoundPool.
@@ -42,9 +43,11 @@ class SoundPoolManager(private val context: Context) {
     fun releaseSound() {
         if (soundPool != null) {
             if (MyDebug.LOG) Log.d(TAG, "release sound_pool")
-            soundPool!!.release()
+            val oldSoundPool = soundPool!!
             soundPool = null
             soundIds = null
+            // SoundPool.release() can hang on some devices, which froze the app when leaving it
+            thread(name = "SoundPoolRelease") { oldSoundPool.release() }.join(MAX_RELEASE_WAIT_MS)
         }
     }
 
@@ -87,5 +90,6 @@ class SoundPoolManager(private val context: Context) {
 
     companion object {
         private const val TAG = "SoundPoolManager"
+        private const val MAX_RELEASE_WAIT_MS = 50L
     }
 }

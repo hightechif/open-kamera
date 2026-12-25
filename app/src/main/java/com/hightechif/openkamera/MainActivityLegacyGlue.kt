@@ -2220,6 +2220,11 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
      */
     fun clickedSwitchMultiCamera(view: View?) {
         if (MyDebug.LOG) Log.d(TAG, "clickedSwitchMultiCamera")
+        if (preview.isOpeningCamera) {
+            // Camera2 holds a lock while it opens a camera, so asking it about the cameras here would freeze the UI
+            if (MyDebug.LOG) Log.d(TAG, "already opening camera in background thread")
+            return
+        }
 
         var debugTime: Long = 0
         if (MyDebug.LOG) {
@@ -3096,7 +3101,9 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
         if (toastMessage != null) blockStartupToast = true
         if (!updateCamera) {
             // don't try to update camera
-        } else if (needReopen || preview.cameraController == null) { // if camera couldn't be opened before, might as well try again
+        } else if (needReopen || preview.cameraController == null || preview.isPreviewStarting()) {
+            // if camera couldn't be opened before, might as well try again
+            // and a preview that is still starting uses the old settings, so start again with the new ones
             if (allowDim) applicationInterface.drawPreview.setDimPreview(true)
             preview.reOpenKamera()
             if (MyDebug.LOG) {
@@ -4429,6 +4436,10 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
         true
     } catch (e: ActivityNotFoundException) {
         Log.e(TAG, "failed to start $action intent", e)
+        false
+    } catch (e: SecurityException) {
+        // some gallery apps match the intent but don't allow other apps to open them
+        Log.e(TAG, "not allowed to start $action intent", e)
         false
     }
 

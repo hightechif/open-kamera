@@ -1426,7 +1426,7 @@ class CameraController1 private constructor(cameraId: Int) : CameraController(ca
     }
 
     @Throws(CameraControllerException::class)
-    override fun startPreview() {
+    override fun startPreview(callback: PreviewStartCallback?) {
         if (MyDebug.LOG) Log.d(TAG, "startPreview")
         try {
             camera?.startPreview()
@@ -1435,6 +1435,7 @@ class CameraController1 private constructor(cameraId: Int) : CameraController(ca
             e.printStackTrace()
             throw CameraControllerException()
         }
+        callback?.onStarted()
     }
 
     override fun stopRepeating() {
