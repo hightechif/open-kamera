@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import com.hightechif.openkamera.processing.JavaImageFunctionsPreview
 import com.hightechif.openkamera.processing.JavaImageProcessing
-import com.hightechif.openkamera.processing.NativeImageProcessorBridge
 
 /**
  * Encapsulates focus peaking edge detection and filtering bitmap generation.
@@ -24,36 +23,27 @@ object FocusPeakingProcessor {
         tempBuffer: Bitmap,
         rotationDegrees: Int
     ): Bitmap {
-        // 1. Try Native C++17 NEON Engine
-        var processed = false
-        if (NativeImageProcessorBridge.isAvailable()) {
-            processed = NativeImageProcessorBridge.computeFocusPeaking(previewBitmap, tempBuffer, outputBuffer)
-        }
+        val function = JavaImageFunctionsPreview.FocusPeakingApplyFunction(previewBitmap)
+        JavaImageProcessing.applyFunction(
+            function,
+            previewBitmap,
+            tempBuffer,
+            0,
+            0,
+            previewBitmap.width,
+            previewBitmap.height
+        )
 
-        if (!processed) {
-            // 2. Fallback to CPU Kotlin/Java
-            val function = JavaImageFunctionsPreview.FocusPeakingApplyFunction(previewBitmap)
-            JavaImageProcessing.applyFunction(
-                function,
-                previewBitmap,
-                tempBuffer,
-                0,
-                0,
-                previewBitmap.width,
-                previewBitmap.height
-            )
-
-            val functionFiltered = JavaImageFunctionsPreview.FocusPeakingFilteredApplyFunction(tempBuffer)
-            JavaImageProcessing.applyFunction(
-                functionFiltered,
-                tempBuffer,
-                outputBuffer,
-                0,
-                0,
-                previewBitmap.width,
-                previewBitmap.height
-            )
-        }
+        val functionFiltered = JavaImageFunctionsPreview.FocusPeakingFilteredApplyFunction(tempBuffer)
+        JavaImageProcessing.applyFunction(
+            functionFiltered,
+            tempBuffer,
+            outputBuffer,
+            0,
+            0,
+            previewBitmap.width,
+            previewBitmap.height
+        )
 
         val matrix = Matrix()
         matrix.postRotate(-rotationDegrees.toFloat())

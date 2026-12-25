@@ -18,7 +18,7 @@ Version Name        : 1.56.2
 Version Code        : 96
 ```
 
-**Detected project type:** View-based (XML layouts under `res/layout/`, Hilt DI, Kotlin, coroutines + StateFlow), **single-module** (`:app` only). Native C++ code via CMake (`app/src/main/cpp`). Based on Open Camera (GPL-3.0).
+**Detected project type:** View-based (XML layouts under `res/layout/`, Hilt DI, Kotlin, coroutines + StateFlow), **single-module** (`:app` only). No native (C++) code. Based on Open Camera (GPL-3.0).
 
 ---
 

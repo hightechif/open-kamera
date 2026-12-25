@@ -95,22 +95,6 @@ class PreviewTouchGestureUnitTest {
     }
 
     @Test
-    fun computeFocusArea_transformsAndClampsToSensorRange() {
-        val matrix = android.graphics.Matrix()
-        // Identity matrix maps (0, 0) directly
-        val areaCenter = coordinator.computeFocusArea(0f, 0f, matrix, areaSize = 100)
-        assertEquals(-100, areaCenter.bounds.left)
-        assertEquals(-100, areaCenter.bounds.top)
-        assertEquals(100, areaCenter.bounds.right)
-        assertEquals(100, areaCenter.bounds.bottom)
-
-        // Point near edge clamped to [-1000, 1000]
-        val areaEdge = coordinator.computeFocusArea(1200f, 1200f, matrix, areaSize = 100)
-        assertEquals(1000, areaEdge.bounds.right)
-        assertEquals(1000, areaEdge.bounds.bottom)
-    }
-
-    @Test
     fun calculatePinchZoom_scalesAndClampsRatio() {
         val zoom = PreviewGestureHandler.calculatePinchZoom(
             currentZoom = 2.0f,

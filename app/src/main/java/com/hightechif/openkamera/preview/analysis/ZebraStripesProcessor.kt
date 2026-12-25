@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import com.hightechif.openkamera.processing.JavaImageFunctionsPreview
 import com.hightechif.openkamera.processing.JavaImageProcessing
-import com.hightechif.openkamera.processing.NativeImageProcessorBridge
 
 /**
  * Encapsulates overexposure zebra stripes highlight overlay generation.
@@ -28,37 +27,21 @@ object ZebraStripesProcessor {
     ): Bitmap {
         val zebraStripesWidth = outputBuffer.width / 20
 
-        // 1. Try Native C++17 NEON Engine
-        var processed = false
-        if (NativeImageProcessorBridge.isAvailable()) {
-            processed = NativeImageProcessorBridge.computeZebraStripes(
-                previewBitmap,
-                outputBuffer,
-                threshold,
-                colorForeground,
-                colorBackground,
-                zebraStripesWidth
-            )
-        }
-
-        if (!processed) {
-            // 2. Fallback to CPU Kotlin/Java
-            val function = JavaImageFunctionsPreview.ZebraStripesApplyFunction(
-                threshold,
-                colorForeground,
-                colorBackground,
-                zebraStripesWidth
-            )
-            JavaImageProcessing.applyFunction(
-                function,
-                previewBitmap,
-                outputBuffer,
-                0,
-                0,
-                previewBitmap.width,
-                previewBitmap.height
-            )
-        }
+        val function = JavaImageFunctionsPreview.ZebraStripesApplyFunction(
+            threshold,
+            colorForeground,
+            colorBackground,
+            zebraStripesWidth
+        )
+        JavaImageProcessing.applyFunction(
+            function,
+            previewBitmap,
+            outputBuffer,
+            0,
+            0,
+            previewBitmap.width,
+            previewBitmap.height
+        )
 
         val matrix = Matrix()
         matrix.postRotate(-rotationDegrees.toFloat())
