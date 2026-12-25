@@ -12,8 +12,10 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraExtensionSession
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
@@ -52,6 +54,8 @@ class CameraController2Test {
     private val sent = Collections.synchronizedList(ArrayList<Sent>())
     private val events = Collections.synchronizedList(ArrayList<String>())
     private val session = mockk<CameraCaptureSession>(relaxed = true)
+    private val extensionPhotos = ArrayList<CaptureRequest>()
+    private val extensionSession = mockk<CameraExtensionSession>(relaxed = true)
     private lateinit var sut: CameraController2
 
     @Before
@@ -219,6 +223,92 @@ class CameraController2Test {
 
         // Act and assert
         assertThrows(CameraControllerException::class.java) { sut.startPreview() }
+    }
+
+    @Test
+    fun `takePicture reports one error when the photo fails in an extension mode`() {
+        // Arrange
+        val callback = useExtensionSession()
+        takePicture()
+        val photo = extensionPhotos.last()
+
+        // Act
+        callback().onCaptureFailed(extensionSession, photo)
+        callback().onCaptureFailed(extensionSession, photo)
+        callback().onCaptureSequenceCompleted(extensionSession, 1)
+        idle()
+
+        // Assert
+        assertEquals(listOf("onStarted", "onError"), events)
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `takePicture reports an error when the photo fails with a reason in an extension mode`() {
+        // Arrange
+        val callback = useExtensionSession()
+        takePicture()
+
+        // Act: from Android 15, some extensions only call this version
+        callback().onCaptureFailed(extensionSession, extensionPhotos.last(), CaptureFailure.REASON_ERROR)
+        idle()
+
+        // Assert
+        assertEquals(listOf("onStarted", "onError"), events)
+    }
+
+    @Test
+    fun `takePicture works again when the previous photo failed in an extension mode`() {
+        // Arrange
+        val callback = useExtensionSession()
+        takePicture()
+        callback().onCaptureFailed(extensionSession, extensionPhotos.last())
+        idle()
+        events.clear()
+
+        // Act
+        takePicture()
+        deliverJpeg()
+        callback().onCaptureSequenceCompleted(extensionSession, 2)
+        idle()
+
+        // Assert
+        assertEquals(listOf("onStarted", "onPictureTaken", "onCompleted"), events)
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun `takePicture delivers the photo when a preview frame fails in an extension mode`() {
+        // Arrange
+        val callback = useExtensionSession()
+        takePicture()
+        val previewFrame = sut.testGetPreviewBuilder()!!.build()
+
+        // Act
+        callback().onCaptureFailed(extensionSession, previewFrame)
+        callback().onCaptureFailed(extensionSession, previewFrame, CaptureFailure.REASON_ERROR)
+        idle()
+        deliverJpeg()
+        callback().onCaptureSequenceCompleted(extensionSession, 1)
+        idle()
+
+        // Assert
+        assertEquals(listOf("onStarted", "onPictureTaken", "onCompleted"), events)
+    }
+
+    /** Switches to a vendor extension such as Night; returns the callback given with the last photo. */
+    private fun useExtensionSession(): () -> CameraExtensionSession.ExtensionCaptureCallback {
+        lateinit var callback: CameraExtensionSession.ExtensionCaptureCallback
+        every { extensionSession.capture(any(), any(), any()) } answers {
+            extensionPhotos += firstArg<CaptureRequest>()
+            callback = thirdArg()
+            1
+        }
+        sut.sessionManager.clearCaptureSession()
+        sut.sessionManager.onExtensionSessionConfigured(extensionSession)
+        val sessionType = CameraController2::class.java.getDeclaredField("sessionType").type
+        setField("sessionType", sessionType.enumConstants!!.single { it.toString() == "SESSIONTYPE_EXTENSION" })
+        return { callback }
     }
 
     private fun runCameraThread(ms: Long) = repeat((ms / 100).toInt()) {

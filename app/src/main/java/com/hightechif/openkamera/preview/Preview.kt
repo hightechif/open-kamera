@@ -82,6 +82,7 @@ import com.hightechif.openkamera.preview.camerasurface.MyTextureView
 import com.hightechif.openkamera.preview.camerasurface.MySurfaceView
 import com.hightechif.openkamera.preview.camerasurface.PreviewSurfaceManager
 import com.hightechif.openkamera.preview.faces.PreviewFaceDetectionEngine
+import com.hightechif.openkamera.preview.geometry.PreviewMatrixCalculator
 import com.hightechif.openkamera.preview.geometry.ViewportTransformHelper
 import com.hightechif.openkamera.preview.gesture.PreviewGestureHandler
 import com.hightechif.openkamera.preview.gesture.PreviewTouchCallback
@@ -634,7 +635,7 @@ class Preview(applicationInterface: ApplicationInterface, parent: ViewGroup) :
 
     /** Return a focus area from supplied point. Supplied coordinates should be in camera coordinates. */
     private fun getAreas(focusX: Float, focusY: Float): ArrayList<CameraController.Area> {
-        return PreviewGestureHandler.getFocusMeteringAreas(focusX, focusY)
+        return PreviewMatrixCalculator.calculateFocusAreas(focusX, focusY)
     }
 
     private var hasMultitouchStartZoomFactor = false

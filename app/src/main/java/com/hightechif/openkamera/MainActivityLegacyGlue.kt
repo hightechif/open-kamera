@@ -1555,6 +1555,8 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                     }
                 }
             }
+
+            announceCameraForAccessibility(cameraId, cameraIdSPhysical)
         }
 
         pushSwitchedCamera = false // just in case
@@ -1565,6 +1567,31 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
                 "onResume: total time to resume: " + (System.currentTimeMillis() - debugTime)
             )
         }
+    }
+
+    /** Give details on the camera for talkback. Should be called when resuming (but not every time the
+     *  camera is reopened), or if switching camera.
+     */
+    private fun announceCameraForAccessibility(cameraId: Int, cameraIdSPhysical: String?) {
+        val manager = preview.cameraControllerManager
+        val announcement = if (cameraIdSPhysical != null) {
+            val description = manager.getDescription(
+                info = null,
+                context = this,
+                cameraIdS = cameraIdSPhysical,
+                includeType = true,
+                includeAngles = false
+            ) ?: return
+            "$description ${getString(R.string.lens)} $cameraIdSPhysical"
+        } else {
+            val description = manager.getDescription(this, cameraId) ?: return
+            "$description ${getString(R.string.camera_id)} $cameraId"
+        }
+        if (MyDebug.LOG) Log.d(TAG, "announceCameraForAccessibility: $announcement")
+        // announceForAccessibility is deprecated in Android 16, but Open Camera found that setStateDescription, its
+        // replacement, has no effect with talkback
+        @Suppress("DEPRECATION")
+        preview.view.announceForAccessibility(announcement)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -2137,6 +2164,7 @@ abstract class MainActivityLegacyGlue : AppCompatActivity(),
         switchMultiCameraButton.isEnabled = true
         // no need to call mainUI.setSwitchCameraContentDescription - this will be called from Preview.cameraSetup when the
         // new camera is opened
+        announceCameraForAccessibility(cameraId, cameraIdSPhysical)
     }
 
     /**

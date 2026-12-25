@@ -6,10 +6,12 @@
  */
 package com.hightechif.openkamera.preview
 
+import android.graphics.Rect
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.os.Looper
 import android.preference.PreferenceManager
+import android.view.MotionEvent
 import com.hightechif.openkamera.MainActivity
 import com.hightechif.openkamera.cameracontroller.CameraController
 import com.hightechif.openkamera.preferences.PreferenceKeys
@@ -196,6 +198,47 @@ class PreviewTest {
 
         // Assert
         assertEquals(2, pictures.size)
+    }
+
+    @Test
+    fun `tapping the preview focuses on a twentieth of its width and height around the finger`() {
+        // Arrange
+        val focusAreas = openCameraForTapToFocus()
+
+        // Act
+        tap(750f, 500f)
+
+        // Assert: camera coordinates go from -1000 to 1000
+        assertEquals(Rect(450, -50, 550, 50), focusAreas.single().rect)
+    }
+
+    @Test
+    fun `tapping a corner of the preview focuses on an area of the same size inside the picture`() {
+        // Arrange
+        val focusAreas = openCameraForTapToFocus()
+
+        // Act
+        tap(0f, 0f)
+
+        // Assert
+        assertEquals(Rect(-1000, -1000, -900, -900), focusAreas.single().rect)
+    }
+
+    /** Shows a 1000 x 1000 pixel preview; returns the areas the camera is told to focus on. */
+    private fun openCameraForTapToFocus(): List<CameraController.Area> {
+        val focusAreas = mutableListOf<CameraController.Area>()
+        val camera = mockk<CameraController>(relaxed = true)
+        every { camera.setFocusAndMeteringArea(any()) } answers { focusAreas += firstArg<List<CameraController.Area>>(); true }
+        sut.cameraController = camera
+        sut.startCameraPreview()
+        sut.view.layout(0, 0, 1000, 1000)
+        return focusAreas
+    }
+
+    private fun tap(x: Float, y: Float) {
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            sut.touchEvent(MotionEvent.obtain(0L, 0L, action, x, y, 0))
+        }
     }
 
     /** Returns the callbacks of the photos requested from the camera. */

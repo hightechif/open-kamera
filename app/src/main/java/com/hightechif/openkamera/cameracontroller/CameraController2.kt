@@ -2121,7 +2121,8 @@ class CameraController2(
             focusBracketingInProgress = false
             clearPending()
         }
-        previewCaptureCallback.restorePreviewAfterCapture()
+        // for extension sessions, the preview isn't stopped for a photo, and one-off captures aren't supported
+        if (sessionType != SessionType.SESSIONTYPE_EXTENSION) previewCaptureCallback.restorePreviewAfterCapture()
     }
 
     private fun takePendingRaw() {
@@ -5459,7 +5460,21 @@ class CameraController2(
             if (MyDebug.LOG) {
                 Log.e(TAG, "onCaptureFailed")
             }
+            previewCaptureCallback.handleCaptureFailed(request)
             super.onCaptureFailed(session, request)
+        }
+
+        // from Android 15, some extensions call this version instead of the one above; we don't call the super method, as
+        // it does nothing, and doesn't exist on older versions
+        override fun onCaptureFailed(
+            session: CameraExtensionSession,
+            request: CaptureRequest,
+            failure: Int
+        ) {
+            if (MyDebug.LOG) {
+                Log.e(TAG, "onCaptureFailed, reason: $failure")
+            }
+            previewCaptureCallback.handleCaptureFailed(request)
         }
 
         override fun onCaptureSequenceCompleted(
@@ -5906,11 +5921,7 @@ class CameraController2(
                 Log.d(TAG, "was image captured?: " + failure.wasImageCaptured())
                 Log.d(TAG, "sequenceId: " + failure.sequenceId)
             }
-            // photo requests always have a tag; other requests are for the preview, where a failed frame is harmless
-            if (getRequestTagType(request) != null) {
-                // on UI thread, as images are also received there
-                (context as Activity).runOnUiThread { captureStateListener?.onCaptureFailed() }
-            }
+            handleCaptureFailed(request)
             super.onCaptureFailed(
                 session,
                 request,
@@ -6657,6 +6668,16 @@ class CameraController2(
 
             if (onRawImageAvailableListener != null) {
                 onRawImageAvailableListener!!.setCaptureResult(result)
+            }
+        }
+
+        /** This should be called when a request fails, for both standard and extension sessions.
+         */
+        fun handleCaptureFailed(request: CaptureRequest) {
+            // photo requests always have a tag; other requests are for the preview, where a failed frame is harmless
+            if (getRequestTagType(request) != null) {
+                // on UI thread, as images are also received there
+                (context as Activity).runOnUiThread { captureStateListener?.onCaptureFailed() }
             }
         }
 
